@@ -2,15 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { createClient } from '@/src/lib/supabase/clients';
 import { ADMIN_EMAIL } from '@/src/lib/validation';
+import phpApi from '@/src/lib/phpClient';
 
 export function HeaderNav() {
   const router = useRouter();
   const pathname = usePathname();
   const [email, setEmail] = useState<string | null>(null);
-  const supabase = createClient();
-
   useEffect(() => {
     const checkActiveSession = () => {
       if (typeof window === 'undefined') return;
@@ -36,18 +34,20 @@ export function HeaderNav() {
     checkActiveSession();
     window.addEventListener('yam-session-restored', checkActiveSession);
     return () => window.removeEventListener('yam-session-restored', checkActiveSession);
-  }, [pathname, supabase]);
+  }, [pathname]);
 
   const handleLogout = async () => {
     const isAdmin = email?.toLowerCase().trim() === ADMIN_EMAIL.toLowerCase();
     try {
-      await fetch('/api/auth/admin/logout', { method: 'POST' });
-    } catch {}
-    if (isAdmin) {
-      try {
-        await supabase.auth.signOut();
-      } catch {}
+      if (isAdmin) {
+        await fetch('/api/auth/admin/logout', { method: 'POST', credentials: 'include' });
+      } else {
+        await phpApi.auth.logout();
+      }
+    } catch (error) {
+      console.warn('Erreur lors de la déconnexion PHP :', error);
     }
+    phpApi.setToken(null);
     document.cookie = 'yam_user_email=; path=/; max-age=0;';
     document.cookie = 'yam_admin_2fa=; path=/; max-age=0;';
     if (typeof window !== 'undefined') {

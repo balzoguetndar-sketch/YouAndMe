@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createClient } from '@/src/lib/supabase/clients';
+import phpApi from '@/src/lib/phpClient';
 import {
   ICE_SERVERS,
   getCallIceServers,
@@ -27,7 +27,6 @@ import {
   CALL_VIDEO_CONSTRAINTS,
   configureCallSenderQuality,
 } from '@/src/lib/callMedia';
-import type { RealtimeChannel } from '@supabase/supabase-js';
 
 type WhiteboardOpenRequest = {
   requestId: string;
@@ -148,7 +147,6 @@ export function ActiveCallRoom({
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
-  const whiteboardControlChannelRef = useRef<RealtimeChannel | null>(null);
   const outgoingWhiteboardRequestIdRef = useRef<string | null>(null);
   const outgoingFileShareRequestIdRef = useRef<string | null>(null);
   const outgoingFileShareTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -182,9 +180,6 @@ export function ActiveCallRoom({
   });
   const onEndCallRef = useRef(onEndCall);
   const callEndingRef = useRef(false);
-
-  const supabase = createClient();
-  const roomId = [callerEmail, receiverEmail].sort().join('__').replace(/[^a-zA-Z0-9_-]/g, '_');
 
   useEffect(() => {
     onEndCallRef.current = onEndCall;
@@ -228,110 +223,32 @@ export function ActiveCallRoom({
     onEndCallRef.current(false);
   }, [callerEmail, receiverEmail, callId]);
 
-  // 1. Récupération & écoute en direct du réglage administrateur pour l'affichage des tarifs en salle
+  // Les réglages de salle sont persistés par PHP/MySQL et actualisés par polling.
   useEffect(() => {
-    // Écoute en direct des changements diffusés par l'administrateur
-    const channel = supabase.channel('yam_admin_settings');
-    channel
-      .on('broadcast', { event: 'pricing_toggle' }, (payload) => {
-        if (payload?.payload?.showPricing !== undefined) {
-          setShowPricingSetting(Boolean(payload.payload.showPricing));
-        }
-      })
-      .subscribe();
+    let active = true;
+    const refreshRoomSettings = async () => {
+      try {
+        const settings = await phpApi.settings.getRoom();
+        if (active) setShowPricingSetting(settings.showPricing);
+      } catch (error) {
+        console.warn('Impossible de lire les réglages de salle PHP :', error);
+      }
+    };
+
+    void refreshRoomSettings();
+    const interval = window.setInterval(() => void refreshRoomSettings(), 5000);
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      window.clearInterval(interval);
     };
-  }, [supabase]);
-
-  useEffect(() => {
-    let isActive = true;
-    const channel = supabase.channel(`whiteboard-control:${roomId}`);
-    whiteboardControlChannelRef.current = channel;
-
-    channel
-      .on('broadcast', { event: 'open-request' }, ({ payload }) => {
-        const senderEmail = typeof payload?.from === 'string' ? payload.from : '';
-        const targetEmail = typeof payload?.to === 'string' ? payload.to : '';
-        const requestId = typeof payload?.requestId === 'string' ? payload.requestId : '';
-
-        if (
-          !requestId ||
-          senderEmail.toLowerCase() !== receiverEmail.toLowerCase() ||
-          targetEmail.toLowerCase() !== callerEmail.toLowerCase()
-        ) return;
-
-        setIncomingWhiteboardRequest({ requestId, senderEmail });
-      })
-      .on('broadcast', { event: 'open-response' }, ({ payload }) => {
-        const senderEmail = typeof payload?.from === 'string' ? payload.from : '';
-        const targetEmail = typeof payload?.to === 'string' ? payload.to : '';
-
-        if (
-          payload?.requestId !== outgoingWhiteboardRequestIdRef.current ||
-          senderEmail.toLowerCase() !== receiverEmail.toLowerCase() ||
-          targetEmail.toLowerCase() !== callerEmail.toLowerCase()
-        ) return;
-
-        outgoingWhiteboardRequestIdRef.current = null;
-        setOutgoingWhiteboardRequestId(null);
-        setWhiteboardRequestStatus(payload.accepted === true ? 'accepted' : 'declined');
-      })
-      .on('broadcast', { event: 'files-open-request' }, ({ payload }) => {
-        const senderEmail = typeof payload?.from === 'string' ? payload.from : '';
-        const targetEmail = typeof payload?.to === 'string' ? payload.to : '';
-        const requestId = typeof payload?.requestId === 'string' ? payload.requestId : '';
-
-        if (
-          !requestId ||
-          senderEmail.toLowerCase() !== receiverEmail.toLowerCase() ||
-          targetEmail.toLowerCase() !== callerEmail.toLowerCase()
-        ) return;
-
-        setIncomingFileShareRequest({ requestId, senderEmail });
-      })
-      .on('broadcast', { event: 'files-open-response' }, ({ payload }) => {
-        const senderEmail = typeof payload?.from === 'string' ? payload.from : '';
-        const targetEmail = typeof payload?.to === 'string' ? payload.to : '';
-
-        if (
-          payload?.requestId !== outgoingFileShareRequestIdRef.current ||
-          senderEmail.toLowerCase() !== receiverEmail.toLowerCase() ||
-          targetEmail.toLowerCase() !== callerEmail.toLowerCase()
-        ) return;
-
-        if (outgoingFileShareTimeoutRef.current) clearTimeout(outgoingFileShareTimeoutRef.current);
-        outgoingFileShareTimeoutRef.current = null;
-        outgoingFileShareRequestIdRef.current = null;
-        setOutgoingFileShareRequestId(null);
-        if (payload.accepted === true) {
-          setIsFileShareAuthorized(true);
-          setActiveTab('files');
-          setFileShareRequestStatus('accepted');
-        } else {
-          setFileShareRequestStatus('declined');
-        }
-      })
-      .subscribe((status) => {
-        if (isActive) setIsWhiteboardControlReady(status === 'SUBSCRIBED');
-      });
-
-    return () => {
-      isActive = false;
-      if (outgoingFileShareTimeoutRef.current) clearTimeout(outgoingFileShareTimeoutRef.current);
-      outgoingFileShareTimeoutRef.current = null;
-      whiteboardControlChannelRef.current = null;
-      supabase.removeChannel(channel);
-    };
-  }, [supabase, roomId, callerEmail, receiverEmail]);
+  }, []);
 
   const handleOpenWhiteboard = () => {
     setActiveTab('whiteboard');
     setWhiteboardRequestStatus(null);
 
-    const channel = whiteboardControlChannelRef.current;
-    if (!isWhiteboardControlReady || !channel) {
+    if (!isWhiteboardControlReady) {
       setWhiteboardRequestStatus('unavailable');
       return;
     }
@@ -339,12 +256,14 @@ export function ActiveCallRoom({
     const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     outgoingWhiteboardRequestIdRef.current = requestId;
     setOutgoingWhiteboardRequestId(requestId);
-    void channel.send({
-      type: 'broadcast',
-      event: 'open-request',
-      payload: { requestId, from: callerEmail, to: receiverEmail },
-    }).then((status) => {
-      if (status !== 'ok') {
+    void sendSignal(receiverEmail, {
+      type: 'whiteboard-control',
+      sender: callerEmail,
+      target: receiverEmail,
+      callId,
+      payload: { event: 'open-request', requestId },
+    }).then((sent) => {
+      if (!sent) {
         outgoingWhiteboardRequestIdRef.current = null;
         setOutgoingWhiteboardRequestId(null);
         setWhiteboardRequestStatus('unavailable');
@@ -354,24 +273,24 @@ export function ActiveCallRoom({
 
   const respondToWhiteboardRequest = async (accepted: boolean) => {
     const request = incomingWhiteboardRequest;
-    const channel = whiteboardControlChannelRef.current;
-    if (!request || !channel) return;
+    if (!request) return;
 
     setIncomingWhiteboardRequest(null);
     if (accepted) setActiveTab('whiteboard');
 
-    const status = await channel.send({
-      type: 'broadcast',
-      event: 'open-response',
+    const sent = await sendSignal(request.senderEmail, {
+      type: 'whiteboard-control',
+      sender: callerEmail,
+      target: request.senderEmail,
+      callId,
       payload: {
+        event: 'open-response',
         requestId: request.requestId,
-        from: callerEmail,
-        to: request.senderEmail,
         accepted,
       },
     });
 
-    if (status !== 'ok') setWhiteboardRequestStatus('unavailable');
+    if (!sent) setWhiteboardRequestStatus('unavailable');
   };
 
   const handleOpenFiles = () => {
@@ -381,8 +300,7 @@ export function ActiveCallRoom({
       return;
     }
 
-    const channel = whiteboardControlChannelRef.current;
-    if (!isWhiteboardControlReady || !channel) {
+    if (!isWhiteboardControlReady) {
       setFileShareRequestStatus('unavailable');
       return;
     }
@@ -397,12 +315,14 @@ export function ActiveCallRoom({
       setFileShareRequestStatus('unavailable');
     }, 15000);
 
-    void channel.send({
-      type: 'broadcast',
-      event: 'files-open-request',
-      payload: { requestId, from: callerEmail, to: receiverEmail },
-    }).then((status) => {
-      if (status === 'ok') return;
+    void sendSignal(receiverEmail, {
+      type: 'whiteboard-control',
+      sender: callerEmail,
+      target: receiverEmail,
+      callId,
+      payload: { event: 'files-open-request', requestId },
+    }).then((sent) => {
+      if (sent) return;
       if (outgoingFileShareTimeoutRef.current) clearTimeout(outgoingFileShareTimeoutRef.current);
       outgoingFileShareTimeoutRef.current = null;
       outgoingFileShareRequestIdRef.current = null;
@@ -413,22 +333,22 @@ export function ActiveCallRoom({
 
   const respondToFileShareRequest = async (accepted: boolean) => {
     const request = incomingFileShareRequest;
-    const channel = whiteboardControlChannelRef.current;
-    if (!request || !channel) return;
+    if (!request) return;
 
     setIncomingFileShareRequest(null);
-    const status = await channel.send({
-      type: 'broadcast',
-      event: 'files-open-response',
+    const sent = await sendSignal(request.senderEmail, {
+      type: 'whiteboard-control',
+      sender: callerEmail,
+      target: request.senderEmail,
+      callId,
       payload: {
+        event: 'files-open-response',
         requestId: request.requestId,
-        from: callerEmail,
-        to: request.senderEmail,
         accepted,
       },
     });
 
-    if (status !== 'ok') {
+    if (!sent) {
       setFileShareRequestStatus('unavailable');
       return;
     }
@@ -763,11 +683,41 @@ export function ActiveCallRoom({
     const unsubscribeSignals = subscribeToSignals(callerEmail, async (signal: SignalData) => {
       if (
         !isMounted ||
-        !pcRef.current ||
         signal.callId !== callId ||
         signal.sender.toLowerCase() !== receiverEmail.toLowerCase() ||
         signal.target.toLowerCase() !== callerEmail.toLowerCase()
       ) return;
+
+      if (signal.type === 'whiteboard-control' && signal.payload && typeof signal.payload === 'object') {
+        const payload = signal.payload as Record<string, unknown>;
+        const requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
+        if (!requestId) return;
+
+        if (payload.event === 'open-request') {
+          setIncomingWhiteboardRequest({ requestId, senderEmail: signal.sender });
+        } else if (payload.event === 'open-response' && requestId === outgoingWhiteboardRequestIdRef.current) {
+          outgoingWhiteboardRequestIdRef.current = null;
+          setOutgoingWhiteboardRequestId(null);
+          setWhiteboardRequestStatus(payload.accepted === true ? 'accepted' : 'declined');
+        } else if (payload.event === 'files-open-request') {
+          setIncomingFileShareRequest({ requestId, senderEmail: signal.sender });
+        } else if (payload.event === 'files-open-response' && requestId === outgoingFileShareRequestIdRef.current) {
+          if (outgoingFileShareTimeoutRef.current) clearTimeout(outgoingFileShareTimeoutRef.current);
+          outgoingFileShareTimeoutRef.current = null;
+          outgoingFileShareRequestIdRef.current = null;
+          setOutgoingFileShareRequestId(null);
+          if (payload.accepted === true) {
+            setIsFileShareAuthorized(true);
+            setActiveTab('files');
+            setFileShareRequestStatus('accepted');
+          } else {
+            setFileShareRequestStatus('declined');
+          }
+        }
+        return;
+      }
+
+      if (!pcRef.current) return;
       const currentPc = pcRef.current;
 
       try {
@@ -835,6 +785,7 @@ export function ActiveCallRoom({
         console.error('Erreur traitement signal WebRTC :', signalErr);
       }
     }, () => {
+      setIsWhiteboardControlReady(true);
       if (!isInitiator) {
         if (readyRetryTimer) clearInterval(readyRetryTimer);
         void sendPeerReady();
@@ -1262,12 +1213,17 @@ export function ActiveCallRoom({
 
       {/* Vue 3 : Tableau partagé synchrone */}
       <div className={activeTab === 'whiteboard' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'whiteboard'}>
-        <Whiteboard roomId={roomId} isInitiator={isInitiator} />
+        <Whiteboard
+          callId={callId}
+          senderEmail={callerEmail}
+          peerEmail={receiverEmail}
+          isInitiator={isInitiator}
+        />
       </div>
 
       {/* Vue 4 : Partage de fichiers & images */}
       {activeTab === 'files' && isFileShareAuthorized && (
-        <FileShare roomId={roomId} receiverEmail={receiverEmail} />
+        <FileShare receiverEmail={receiverEmail} />
       )}
 
       {/* Barre de contrôle ergonomique sticky */}

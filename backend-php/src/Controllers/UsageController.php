@@ -125,24 +125,83 @@ class UsageController {
 
     private function computeUsageInfo(string $email, ?array $row): array {
         $isAdmin = ($email === $this->adminEmail);
-        $hasLicense = (bool)($row['has_license'] ?? false) || $isAdmin;
-        $quotaUnlimited = (bool)($row['quota_unlimited'] ?? false) || $isAdmin;
-        $usageCount = (int)($row['usage_count'] ?? 0);
-        $remaining = $quotaUnlimited ? 999999 : max(0, self::MAX_FREE_USAGES - $usageCount);
-        $isLocked = !$quotaUnlimited && ($usageCount >= self::MAX_FREE_USAGES);
+        $usageCount = max(0, (int)($row['usage_count'] ?? 0));
+        if ($isAdmin) {
+            return [
+                'email' => $email,
+                'usageCount' => 0,
+                'maxUsage' => self::MAX_FREE_USAGES,
+                'remaining' => 9007199254740991,
+                'remainingUsages' => 9007199254740991,
+                'hasLicense' => true,
+                'licenseKey' => null,
+                'licenseTier' => 'supporter',
+                'licenseStatus' => 'active',
+                'quotaUnlimited' => true,
+                'isUnlimited' => true,
+                'isLocked' => false,
+                'advertisingEnabled' => false,
+            ];
+        }
+
+        $hasStoredLicense = (bool)($row['has_license'] ?? false);
+        $licenseKey = trim((string)($row['license_key'] ?? ''));
+        $normalizedKey = strtoupper($licenseKey);
+        $storedTier = (string)($row['license_tier'] ?? '');
+        if (in_array($storedTier, ['ad_supported', 'no_ads', 'supporter'], true)) {
+            $licenseTier = $storedTier;
+        } elseif (
+            $hasStoredLicense
+            && (
+                in_array($normalizedKey, self::MASTER_LICENSE_KEYS, true)
+                || $normalizedKey === 'STRIPE-SUPPORTER'
+                || str_starts_with($normalizedKey, 'MANUAL-SUPPORTER:')
+            )
+        ) {
+            $licenseTier = 'supporter';
+        } else {
+            $licenseTier = $hasStoredLicense ? 'legacy' : 'free';
+        }
+
+        $licenseStatus = ($row['license_status'] ?? null) === 'active'
+            || ($hasStoredLicense && empty($row['license_status']))
+            ? 'active'
+            : 'inactive';
+        $licensedUntil = $row['licensed_until'] ?? null;
+        $isAnnual = in_array($licenseTier, ['ad_supported', 'no_ads'], true)
+            && $licenseStatus === 'active'
+            && !empty($licensedUntil)
+            && strtotime((string)$licensedUntil) > time();
+        $hasLicense = $licenseStatus === 'active'
+            && ($licenseTier === 'supporter' || $isAnnual || $licenseTier === 'legacy');
+        $advertisingEnabled = $licenseTier === 'free'
+            || (
+                $hasLicense
+                && (
+                    $licenseTier === 'ad_supported'
+                    || ($licenseTier === 'legacy' && (bool)($row['advertising_enabled'] ?? true))
+                )
+            );
+        $quotaUnlimited = (bool)($row['quota_unlimited'] ?? $hasStoredLicense) && $hasLicense;
+        $remaining = $quotaUnlimited
+            ? 9007199254740991
+            : max(0, self::MAX_FREE_USAGES - $usageCount);
+        $isLocked = !$quotaUnlimited && $usageCount >= self::MAX_FREE_USAGES;
 
         return [
             'email'              => $email,
             'usageCount'         => $usageCount,
+            'maxUsage'           => self::MAX_FREE_USAGES,
+            'remaining'          => $remaining,
             'remainingUsages'    => $remaining,
             'hasLicense'         => $hasLicense,
             'licenseKey'         => $row['license_key'] ?? null,
-            'licenseTier'        => $isAdmin ? 'supporter' : ($row['license_tier'] ?? 'free'),
-            'licenseStatus'      => $isAdmin ? 'active' : ($row['license_status'] ?? 'inactive'),
+            'licenseTier'        => $licenseTier,
+            'licenseStatus'      => $licenseStatus,
             'quotaUnlimited'     => $quotaUnlimited,
             'isUnlimited'        => $quotaUnlimited,
             'isLocked'           => $isLocked,
-            'advertisingEnabled' => $isAdmin ? false : (bool)($row['advertising_enabled'] ?? true),
+            'advertisingEnabled' => $advertisingEnabled,
         ];
     }
 

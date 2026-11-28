@@ -1,63 +1,55 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { createClient } from '@/src/lib/supabase/clients';
+import { useEffect, useState } from 'react';
+import phpApi from '@/src/lib/phpClient';
 
 export function PricingToggle() {
   const [showPricing, setShowPricing] = useState<boolean>(() => {
-    if (typeof window === 'undefined') {
-      return true;
-    }
-
+    if (typeof window === 'undefined') return true;
     const saved = localStorage.getItem('yam_show_pricing_in_room');
     return saved === null ? true : saved === 'true';
   });
   const [loading, setLoading] = useState(false);
-  const supabase = createClient();
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // 2. Écouter les changements en temps réel via le canal Supabase
-    const channel = supabase.channel('yam_admin_settings');
-    channel
-      .on('broadcast', { event: 'pricing_toggle' }, (payload) => {
-        if (payload?.payload?.showPricing !== undefined) {
-          setShowPricing(Boolean(payload.payload.showPricing));
-          if (typeof window !== 'undefined') {
-            localStorage.setItem('yam_show_pricing_in_room', String(payload.payload.showPricing));
-          }
+    let active = true;
+    const refresh = async () => {
+      try {
+        const settings = await phpApi.settings.getRoom();
+        if (!active) return;
+        setShowPricing(settings.showPricing);
+        localStorage.setItem('yam_show_pricing_in_room', String(settings.showPricing));
+      } catch (caughtError) {
+        if (active) {
+          setError(caughtError instanceof Error ? caughtError.message : 'Impossible de lire le réglage serveur.');
         }
-      })
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
+      }
     };
-  }, [supabase]);
+
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, []);
 
   const handleToggle = async () => {
     setLoading(true);
+    setError(null);
     const newValue = !showPricing;
-    setShowPricing(newValue);
-
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('yam_show_pricing_in_room', String(newValue));
-      document.cookie = `yam_show_pricing_in_room=${newValue}; path=/; max-age=2592000; SameSite=Lax`;
-    }
 
     try {
-      // Diffuser le changement en temps réel à toutes les salles d'appel actives
-      const channel = supabase.channel('yam_admin_settings');
-      await channel.subscribe();
-      await channel.send({
-        type: 'broadcast',
-        event: 'pricing_toggle',
-        payload: { showPricing: newValue },
-      });
-    } catch (e) {
-      console.warn('Erreur diffusion broadcast réglage :', e);
+      await phpApi.settings.updateRoom({ showPricing: newValue });
+      setShowPricing(newValue);
+      localStorage.setItem('yam_show_pricing_in_room', String(newValue));
+      document.cookie = `yam_show_pricing_in_room=${newValue}; path=/; max-age=2592000; SameSite=Lax`;
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer le réglage.');
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   };
 
   return (
@@ -80,6 +72,7 @@ export function PricingToggle() {
         <p className="text-xs text-slate-400">
           Contrôle la visibilité de l&apos;onglet et des plans d&apos;abonnement pour les participants lors des appels.
         </p>
+        {error && <p className="text-xs text-red-300" role="alert">{error}</p>}
       </div>
 
       <button

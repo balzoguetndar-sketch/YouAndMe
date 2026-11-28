@@ -27,6 +27,7 @@ class BannersController {
             SELECT id, title, image_url, target_url, display_order
             FROM banners
             WHERE active = 1
+              AND (COALESCE(amount_due, 0) <= 0 OR payment_status = \'paid\')
             ORDER BY display_order ASC, created_at DESC
         ');
         $banners = $stmt->fetchAll();
@@ -57,20 +58,52 @@ class BannersController {
         $title = trim((string)($data['title'] ?? ''));
         $imageUrl = trim((string)($data['image_url'] ?? ''));
         $targetUrl = trim((string)($data['target_url'] ?? ''));
+        $advertiserEmail = strtolower(trim((string)($data['advertiser_email'] ?? '')));
+        $durationType = trim((string)($data['duration_type'] ?? ''));
+        $durationValue = filter_var($data['duration_value'] ?? null, FILTER_VALIDATE_INT);
         $amountDue = (float)($data['amount_due'] ?? 0.0);
-        $active = isset($data['active']) ? (int)(bool)$data['active'] : 1;
+        $durationTypes = ['day', 'week', 'month'];
 
-        if (empty($title) || empty($imageUrl)) {
-            Response::error('Titre et URL de l’image requis.', 400);
+        if (
+            $title === ''
+            || $imageUrl === ''
+            || strlen($title) > 255
+            || strlen($imageUrl) > 3_000_000
+            || !filter_var($advertiserEmail, FILTER_VALIDATE_EMAIL)
+            || !in_array($durationType, $durationTypes, true)
+            || $durationValue === false
+            || $durationValue < 1
+            || $amountDue <= 0
+        ) {
+            Response::error('Informations de bannière invalides.', 400);
+        }
+
+        $domain = substr(strrchr($advertiserEmail, '@'), 1);
+        if (!checkdnsrr($domain, 'MX') && !checkdnsrr($domain, 'A')) {
+            Response::error('Le domaine de l’annonceur ne possède aucun serveur de messagerie valide.', 400);
         }
 
         $id = $this->generateUuid();
         $now = date('Y-m-d H:i:s');
         $stmt = $this->pdo->prepare('
-            INSERT INTO banners (id, title, image_url, target_url, active, amount_due, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO banners (
+                id, title, image_url, target_url, advertiser_email,
+                duration_type, duration_value, active, payment_status,
+                amount_due, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, "pending", ?, ?, ?)
         ');
-        $stmt->execute([$id, $title, $imageUrl, $targetUrl ?: null, $active, $amountDue, $now, $now]);
+        $stmt->execute([
+            $id,
+            $title,
+            $imageUrl,
+            $targetUrl ?: null,
+            $advertiserEmail,
+            $durationType,
+            $durationValue,
+            $amountDue,
+            $now,
+            $now,
+        ]);
 
         Response::json(['success' => true, 'id' => $id]);
     }
@@ -88,6 +121,22 @@ class BannersController {
             Response::error('Identifiant de la bannière requis.', 400);
         }
 
+        $requestedActive = null;
+        if (array_key_exists('active', $data)) {
+            if (!is_bool($data['active']) && !in_array($data['active'], [0, 1, '0', '1'], true)) {
+                Response::error('Statut de publication invalide.', 400);
+            }
+            $requestedActive = (bool)$data['active'];
+        }
+
+        $requestedPaymentStatus = null;
+        if (array_key_exists('payment_status', $data)) {
+            if (!in_array($data['payment_status'], ['paid', 'pending'], true)) {
+                Response::error('Statut de paiement invalide.', 400);
+            }
+            $requestedPaymentStatus = $data['payment_status'];
+        }
+
         $fields = [];
         $params = [];
 
@@ -103,13 +152,39 @@ class BannersController {
             $fields[] = 'target_url = ?';
             $params[] = trim((string)$data['target_url']);
         }
-        if (isset($data['active'])) {
-            $fields[] = 'active = ?';
-            $params[] = (int)(bool)$data['active'];
-        }
-        if (isset($data['payment_status'])) {
-            $fields[] = 'payment_status = ?';
-            $params[] = trim((string)$data['payment_status']);
+        if ($requestedActive !== null || $requestedPaymentStatus !== null) {
+            $stmt = $this->pdo->prepare('
+                SELECT active, payment_status, amount_due
+                FROM banners
+                WHERE id = ?
+            ');
+            $stmt->execute([$id]);
+            $banner = $stmt->fetch();
+
+            if (!$banner) {
+                Response::error('Bannière introuvable.', 404);
+            }
+
+            $currentActive = (int)$banner['active'] === 1;
+            $nextActive = $requestedActive ?? $currentActive;
+            $nextPaymentStatus = $requestedPaymentStatus ?? (string)$banner['payment_status'];
+            $requiresPayment = (float)($banner['amount_due'] ?? 0) > 0;
+
+            if ($requiresPayment && $nextActive && $nextPaymentStatus !== 'paid') {
+                if ($requestedActive === true) {
+                    Response::error('Le paiement doit être confirmé avant la mise en ligne.', 409);
+                }
+                $nextActive = false;
+            }
+
+            if ($requestedActive !== null || $nextActive !== $currentActive) {
+                $fields[] = 'active = ?';
+                $params[] = (int)$nextActive;
+            }
+            if ($requestedPaymentStatus !== null) {
+                $fields[] = 'payment_status = ?';
+                $params[] = $requestedPaymentStatus;
+            }
         }
 
         if (empty($fields)) {

@@ -1,19 +1,25 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/src/lib/supabase/clients';
+import phpApi from '@/src/lib/phpClient';
 
 export function LogoutButton() {
   const router = useRouter();
-  const supabase = createClient();
-
   const handleLogout = async () => {
-    await fetch('/api/auth/admin/logout', { method: 'POST' });
-    await supabase.auth.signOut();
+    try {
+      await fetch('/api/auth/admin/logout', { method: 'POST', credentials: 'include' });
+    } catch (error) {
+      console.warn('Erreur lors de la déconnexion administrateur PHP :', error);
+    }
+    phpApi.setToken(null);
     document.cookie = 'yam_user_email=; path=/; max-age=0;';
     document.cookie = 'yam_admin_2fa=; path=/; max-age=0;';
-    localStorage.clear();
-    sessionStorage.clear();
+    document.cookie = 'yam_admin_session=; path=/; max-age=0;';
+    localStorage.removeItem('yam_user_email');
+    localStorage.removeItem('yam_admin_2fa');
+    sessionStorage.removeItem('yam_user_email');
+    sessionStorage.removeItem('yam_session_active');
+    sessionStorage.removeItem('yam_admin_2fa');
     router.replace('/login');
   };
 

@@ -2,14 +2,12 @@
 
 import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createClient } from '@/src/lib/supabase/clients';
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import phpApi from '@/src/lib/phpClient';
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
 const COMPRESSIBLE_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 type FileShareProps = {
-  roomId: string;
   receiverEmail: string;
 };
 
@@ -68,15 +66,13 @@ async function compressImage(file: File) {
   throw new Error('Cette image reste supérieure à 2 Mio après compression.');
 }
 
-export function FileShare({ roomId, receiverEmail }: FileShareProps) {
-  const channelRef = useRef<RealtimeChannel | null>(null);
+export function FileShare({ receiverEmail }: FileShareProps) {
   const [files, setFiles] = useState<SharedFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [channelReady, setChannelReady] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const previewUrlsRef = useRef(new Set<string>());
-  const supabase = createClient();
 
   const createPendingFile = (file: File, needsCompression: boolean): PendingFile => {
     const previewUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
@@ -95,46 +91,35 @@ export function FileShare({ roomId, receiverEmail }: FileShareProps) {
     previewUrlsRef.current.clear();
   }, []);
 
-  const loadFiles = useCallback(async () => {
-    try {
-      const response = await fetch(`/api/collaboration/files?peer=${encodeURIComponent(receiverEmail)}`, {
-        cache: 'no-store',
-      });
-      const result = await response.json() as { files?: SharedFile[]; error?: string };
-
-      if (!response.ok || !result.files) {
-        setStatus(`Impossible de charger les fichiers partagés : ${result.error || 'erreur du serveur'}`);
-        return;
-      }
-
-      setFiles(result.files);
-      setStatus(null);
-    } catch {
-      setStatus('Impossible de joindre le service de partage. Vérifiez votre connexion.');
-    }
+  const fetchFiles = useCallback(async () => {
+    const result = await phpApi.files.list(receiverEmail);
+    return result.files;
   }, [receiverEmail]);
 
   useEffect(() => {
-    let isActive = true;
-    const channel = supabase.channel(`shared-files:${roomId}`);
-    channelRef.current = channel;
-    channel
-      .on('broadcast', { event: 'file-added' }, () => {
-        void loadFiles();
-      })
-      .subscribe((state) => {
-        if (!isActive) return;
-        setChannelReady(state === 'SUBSCRIBED');
-        if (state === 'SUBSCRIBED') void loadFiles();
-      });
-
-    return () => {
-      isActive = false;
-      channelRef.current = null;
-      setChannelReady(false);
-      void supabase.removeChannel(channel);
+    let active = true;
+    const refreshFiles = async () => {
+      try {
+        const sharedFiles = await fetchFiles();
+        if (!active) return;
+        setFiles(sharedFiles);
+        setChannelReady(true);
+        setStatus(null);
+      } catch (error) {
+        if (!active) return;
+        setChannelReady(false);
+        setStatus(`Impossible de joindre le service de partage : ${error instanceof Error ? error.message : 'erreur du serveur'}`);
+      }
     };
-  }, [supabase, roomId, loadFiles]);
+
+    void refreshFiles();
+    const interval = window.setInterval(() => void refreshFiles(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      setChannelReady(false);
+    };
+  }, [fetchFiles]);
 
   const uploadFiles = async (selectedFiles: File[]): Promise<Set<File>> => {
     if (selectedFiles.length === 0) return new Set();
@@ -146,42 +131,19 @@ export function FileShare({ roomId, receiverEmail }: FileShareProps) {
 
     try {
       for (const file of selectedFiles) {
-        const tokenResponse = await fetch('/api/collaboration/files', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ peerEmail: receiverEmail, fileName: file.name, size: file.size }),
-        });
-        const tokenResult = await tokenResponse.json() as { path?: string; token?: string; error?: string };
-
-        if (!tokenResponse.ok || !tokenResult.path || !tokenResult.token) {
+        try {
+          await phpApi.files.upload(receiverEmail, file);
+        } catch (error) {
           failedFiles.add(file);
-          errors.push(`Erreur pour « ${file.name} » : ${tokenResult.error || 'autorisation refusée'}`);
-          continue;
-        }
-
-        const { error } = await supabase.storage.from('session-files').uploadToSignedUrl(
-          tokenResult.path,
-          tokenResult.token,
-          file,
-          { contentType: file.type || 'application/octet-stream' }
-        );
-
-        if (error) {
-          failedFiles.add(file);
-          errors.push(`Erreur pour « ${file.name} » : ${error.message}`);
+          errors.push(`Erreur pour « ${file.name} » : ${error instanceof Error ? error.message : 'envoi refusé'}`);
           continue;
         }
 
         uploadedCount += 1;
-        if (channelReady) {
-          await channelRef.current?.send({
-            type: 'broadcast',
-            event: 'file-added',
-            payload: { roomId },
-          });
-        }
       }
-      await loadFiles();
+      const sharedFiles = await fetchFiles();
+      setFiles(sharedFiles);
+      setChannelReady(true);
       setStatus(errors.length > 0
         ? errors.join(' ')
         : `${uploadedCount} fichier${uploadedCount > 1 ? 's' : ''} partagé${uploadedCount > 1 ? 's' : ''}.`);

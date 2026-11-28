@@ -55,6 +55,7 @@ class Database {
 
                 try {
                     self::$instance = new PDO($dsn, $dbConfig['username'] ?? 'root', $dbConfig['password'] ?? '', $options);
+                    self::ensureMysqlSchema(self::$instance);
                 } catch (PDOException $e) {
                     http_response_code(503);
                     header('Content-Type: application/json; charset=utf-8');
@@ -136,6 +137,9 @@ class Database {
                 title TEXT NOT NULL,
                 image_url TEXT NOT NULL,
                 target_url TEXT NULL,
+                advertiser_email TEXT NULL,
+                duration_type TEXT NULL,
+                duration_value INTEGER NULL,
                 active INTEGER DEFAULT 1,
                 payment_status TEXT DEFAULT 'unpaid',
                 amount_due REAL DEFAULT 0.0,
@@ -167,6 +171,46 @@ class Database {
                 email TEXT PRIMARY KEY,
                 last_seen_at INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS room_settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NOT NULL,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
         ");
+
+        $columns = $pdo->query('PRAGMA table_info(banners)')->fetchAll(PDO::FETCH_COLUMN, 1);
+        foreach ([
+            'advertiser_email' => 'TEXT NULL',
+            'duration_type' => 'TEXT NULL',
+            'duration_value' => 'INTEGER NULL',
+        ] as $column => $type) {
+            if (!in_array($column, $columns, true)) {
+                $pdo->exec("ALTER TABLE banners ADD COLUMN $column $type");
+            }
+        }
+    }
+
+    private static function ensureMysqlSchema(PDO $pdo): void {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS room_settings (
+                setting_key VARCHAR(64) NOT NULL,
+                setting_value VARCHAR(255) NOT NULL,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (setting_key)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+
+        foreach ([
+            'advertiser_email' => 'VARCHAR(191) NULL',
+            'duration_type' => 'VARCHAR(20) NULL',
+            'duration_value' => 'INT NULL',
+        ] as $column => $type) {
+            $stmt = $pdo->prepare('SHOW COLUMNS FROM banners LIKE ?');
+            $stmt->execute([$column]);
+            if (!$stmt->fetch()) {
+                $pdo->exec("ALTER TABLE banners ADD COLUMN $column $type");
+            }
+        }
     }
 }

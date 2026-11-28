@@ -7,7 +7,7 @@ type Banner = {
   id: string;
   title: string;
   image_url: string;
-  target_url?: string;
+  target_url?: string | null;
   advertiser_email: string;
   duration_type: 'day' | 'week' | 'month';
   duration_value: number;
@@ -16,6 +16,10 @@ type Banner = {
   active: boolean;
   created_at: string;
 };
+
+function requiresPayment(banner: Banner): boolean {
+  return Number(banner.amount_due) > 0;
+}
 
 async function loadBannerList(): Promise<Banner[]> {
   const response = await fetch('/api/admin/banners');
@@ -174,8 +178,13 @@ export function BannerManager() {
   };
 
   const handleToggleActive = async (banner: Banner) => {
-    setActionLoadingId(banner.id);
     const newActive = !banner.active;
+    if (newActive && requiresPayment(banner) && banner.payment_status !== 'paid') {
+      alert('Le paiement doit être confirmé avant la mise en ligne.');
+      return;
+    }
+
+    setActionLoadingId(banner.id);
     const response = await fetch('/api/admin/banners', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -471,14 +480,30 @@ export function BannerManager() {
 
                     <button
                       onClick={() => handleToggleActive(banner)}
-                      disabled={actionLoadingId === banner.id}
-                      className={`px-2.5 py-1 rounded-lg font-bold border transition-all cursor-pointer ${
+                      disabled={
+                        actionLoadingId === banner.id ||
+                        (!banner.active && requiresPayment(banner) && banner.payment_status !== 'paid')
+                      }
+                      title={
+                        !banner.active && requiresPayment(banner) && banner.payment_status !== 'paid'
+                          ? 'La facture doit être réglée avant la mise en ligne.'
+                          : undefined
+                      }
+                      className={`px-2.5 py-1 rounded-lg font-bold border transition-all ${
+                        !banner.active && requiresPayment(banner) && banner.payment_status !== 'paid'
+                          ? 'cursor-not-allowed opacity-50'
+                          : 'cursor-pointer'
+                      } ${
                         banner.active
                           ? 'bg-rose-950 text-rose-300 border-rose-800 hover:bg-rose-900'
                           : 'bg-indigo-950 text-indigo-300 border-indigo-800 hover:bg-indigo-900'
                       }`}
                     >
-                      {banner.active ? 'Désactiver' : 'Activer'}
+                      {banner.active
+                        ? 'Désactiver'
+                        : requiresPayment(banner) && banner.payment_status !== 'paid'
+                          ? '🔒 Paiement requis'
+                          : 'Activer'}
                     </button>
 
                     <button

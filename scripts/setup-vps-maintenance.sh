@@ -1,7 +1,7 @@
 #!/bin/bash
 # ==============================================================================
 # Script d'Optimisation & Maintenance Quotidienne Automatique pour VPS You&Me
-# Cible : VPS Supabase (31.70.158.23)
+# Cible : VPS You&Me (backend PHP/MySQL)
 # ==============================================================================
 # Ce script :
 # 1. Vérifie et crée un fichier SWAP de 4 Go s'il n'existe pas (évite les crashs de RAM).
@@ -9,7 +9,7 @@
 # 3. Met en place un cron de maintenance matinale chaque matin à 04h30 :
 #    - Purge des caches mémoire inutiles
 #    - Nettoyage des logs Docker
-#    - Redémarrage propre et sain des conteneurs Supabase
+#    - Nettoyage des ressources Docker inutilisées
 # ==============================================================================
 
 set -e
@@ -85,19 +85,7 @@ if command -v docker >/dev/null 2>&1; then
     docker system prune -f --volumes=false >> "$LOG_FILE" 2>&1
     echo "[$DATE_NOW] 🐳 Nettoyage Docker effectué" >> "$LOG_FILE"
 
-    # 3. Localisation et redémarrage sain du docker-compose Supabase
-    COMPOSE_DIR=$(find / -name "docker-compose.yml" -not -path "*/proc/*" -not -path "*/sys/*" 2>/dev/null | grep -E "supabase" | head -n 1)
-
-    if [ -n "$COMPOSE_DIR" ]; then
-        WORK_DIR=$(dirname "$COMPOSE_DIR")
-        echo "[$DATE_NOW] 🔄 Redémarrage propre de Supabase dans $WORK_DIR..." >> "$LOG_FILE"
-        cd "$WORK_DIR"
-        docker compose restart >> "$LOG_FILE" 2>&1
-        echo "[$DATE_NOW] ✅ Supabase redémarré avec succès" >> "$LOG_FILE"
-    else
-        echo "[$DATE_NOW] ⚠️ Répertoire supabase docker-compose introuvable, redémarrage des containers via docker restart..." >> "$LOG_FILE"
-        docker restart $(docker ps -q) >> "$LOG_FILE" 2>&1
-    fi
+    echo "[$DATE_NOW] 🐳 Nettoyage Docker effectué; les services applicatifs n'ont pas été redémarrés" >> "$LOG_FILE"
 fi
 
 echo "[$DATE_NOW] ✨ Maintenance terminée avec succès. VPS prêt et sain pour la journée !" >> "$LOG_FILE"

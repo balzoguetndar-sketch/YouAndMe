@@ -164,14 +164,23 @@ class AuthController {
             'exp'       => time() + (15 * 60), // 15 minutes
         ]);
 
-        // En développement local, utiliser l'IP LAN (ex: 192.168.43.133:3000)
-        // pour que le lien cliqué sur mobile joigne la machine hôte via le Wi-Fi
+        // En développement local, utiliser l'IP LAN et le port du frontend reçu dans Origin
+        // pour que le lien cliqué sur mobile joigne le serveur utilisé via le Wi-Fi
         $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
         $lanIp = gethostbyname(gethostname());
-        $isLocalHost = empty($origin) || str_contains($origin, 'localhost') || str_contains($origin, '127.0.0.1');
+        $originParts = $origin !== '' ? (parse_url($origin) ?: []) : [];
+        $originHost = trim(strtolower($originParts['host'] ?? ''), '[]');
+        $isLocalHost = empty($origin) || in_array($originHost, ['localhost', '127.0.0.1', '::1'], true);
 
         if ($isLocalHost && !empty($lanIp) && $lanIp !== '127.0.0.1') {
-            $frontendUrl = "http://$lanIp:3000";
+            $frontendPort = isset($originParts['port']) ? (int)$originParts['port'] : 3000;
+            if ($frontendPort < 1 || $frontendPort > 65535) {
+                $frontendPort = 3000;
+            }
+            $frontendScheme = in_array($originParts['scheme'] ?? 'http', ['http', 'https'], true)
+                ? $originParts['scheme']
+                : 'http';
+            $frontendUrl = "$frontendScheme://$lanIp:$frontendPort";
         } else {
             $frontendUrl = !empty($origin) ? $origin : ($this->config['cors']['allowed_origins'][0] ?? 'http://localhost:3000');
         }
@@ -291,10 +300,6 @@ class AuthController {
             if (!$credential) {
                 Response::json(['ready' => false, 'error' => 'Échec de déchiffrement du credential.'], 400);
             }
-
-            // Supprimer après consommation
-            $stmtDel = $this->getDb()->prepare('DELETE FROM magic_link_handoffs WHERE handoff_id_hash = ?');
-            $stmtDel->execute([$hash]);
 
             Response::json([
                 'ready'      => true,
@@ -455,25 +460,37 @@ class AuthController {
         $stmt = $this->getDb()->prepare('SELECT * FROM users WHERE email = ?');
         $stmt->execute([$email]);
         $user = $stmt->fetch();
+        $now = date('Y-m-d H:i:s');
 
         if (!$user) {
             $userId = $this->generateUuid();
-            $now = date('Y-m-d H:i:s');
             $stmt = $this->getDb()->prepare('
                 INSERT INTO users (id, email, email_confirmed_at, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?)
             ');
             $stmt->execute([$userId, $email, $now, $now, $now]);
-
-            // Initialiser le quota d'utilisation (table user_usage)
-            $stmtUsage = $this->getDb()->prepare('
-                INSERT INTO user_usage (email, usage_count, has_license, license_tier, license_status, quota_unlimited, advertising_enabled, created_at, updated_at)
-                VALUES (?, 0, 0, "free", "inactive", 0, 1, ?, ?)
-            ');
-            $stmtUsage->execute([$email, $now, $now]);
-
-            return ['id' => $userId, 'email' => $email];
+            $user = ['id' => $userId, 'email' => $email];
         }
+
+        $usageSql = $this->getDb()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            ? '
+                INSERT INTO user_usage (
+                    email, usage_count, has_license, license_tier, license_status,
+                    quota_unlimited, advertising_enabled, created_at, updated_at
+                )
+                VALUES (?, 0, 0, "free", "inactive", 0, 1, ?, ?)
+                ON CONFLICT(email) DO NOTHING
+            '
+            : '
+                INSERT INTO user_usage (
+                    email, usage_count, has_license, license_tier, license_status,
+                    quota_unlimited, advertising_enabled, created_at, updated_at
+                )
+                VALUES (?, 0, 0, "free", "inactive", 0, 1, ?, ?)
+                ON DUPLICATE KEY UPDATE email = VALUES(email)
+            ';
+        $stmtUsage = $this->getDb()->prepare($usageSql);
+        $stmtUsage->execute([$email, $now, $now]);
 
         return $user;
     }

@@ -1,23 +1,33 @@
 'use client';
 
 import { useRef, useEffect, useState, useCallback } from 'react';
-import { createClient } from '@/src/lib/supabase/clients';
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import { sendSignal, subscribeToSignals } from '@/src/lib/webrtc';
 
 type WhiteboardProps = {
-  roomId: string;
+  callId: string;
+  senderEmail: string;
+  peerEmail: string;
   isInitiator: boolean;
 };
 
-export function Whiteboard({ roomId, isInitiator }: WhiteboardProps) {
+type DrawSegment = {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  drawColor: string;
+};
+
+export function Whiteboard({ callId, senderEmail, peerEmail, isInitiator }: WhiteboardProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const channelRef = useRef<RealtimeChannel | null>(null);
+  const pendingSegmentsRef = useRef<DrawSegment[]>([]);
+  const sendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const textTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [isChannelReady, setIsChannelReady] = useState(false);
   const [color, setColor] = useState('#6366f1');
   const [callerText, setCallerText] = useState('');
   const [calleeText, setCalleeText] = useState('');
-  const supabase = createClient();
 
   const drawSegment = useCallback(
     (
@@ -39,43 +49,74 @@ export function Whiteboard({ roomId, isInitiator }: WhiteboardProps) {
     []
   );
 
+  const sendEvent = useCallback((event: string, payload?: Record<string, unknown>) => {
+    return sendSignal(peerEmail, {
+      type: 'whiteboard-event',
+      sender: senderEmail,
+      target: peerEmail,
+      callId,
+      payload: { event, ...payload },
+    });
+  }, [callId, peerEmail, senderEmail]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
 
-    // Écoute des tracés de l'interlocuteur
-    const channel = supabase.channel(`whiteboard:${roomId}`);
-    let isActive = true;
-    channelRef.current = channel;
+    const unsubscribe = subscribeToSignals(senderEmail, (signal) => {
+      if (
+        signal.type !== 'whiteboard-event'
+        || signal.callId !== callId
+        || signal.sender.toLowerCase() !== peerEmail.toLowerCase()
+        || signal.target.toLowerCase() !== senderEmail.toLowerCase()
+        || !signal.payload
+        || typeof signal.payload !== 'object'
+      ) return;
 
-    channel
-      .on('broadcast', { event: 'draw' }, ({ payload }) => {
-        const { x0, y0, x1, y1, drawColor } = payload;
-        drawSegment(ctx, x0, y0, x1, y1, drawColor);
-      })
-      .on('broadcast', { event: 'text-area-update' }, ({ payload }) => {
-        if (payload.side === 'caller' && typeof payload.value === 'string') {
-          setCallerText(payload.value.slice(0, 3000));
+      const payload = signal.payload as Record<string, unknown>;
+      if (payload.event === 'draw-batch' && Array.isArray(payload.segments)) {
+        for (const item of payload.segments.slice(0, 100)) {
+          if (!item || typeof item !== 'object') continue;
+          const segment = item as Record<string, unknown>;
+          const coordinates = [segment.x0, segment.y0, segment.x1, segment.y1];
+          if (!coordinates.every((value) => typeof value === 'number' && Number.isFinite(value))) continue;
+          const drawColor = typeof segment.drawColor === 'string' && /^#[\da-f]{6}$/i.test(segment.drawColor)
+            ? segment.drawColor
+            : '#6366f1';
+          drawSegment(
+            ctx,
+            segment.x0 as number,
+            segment.y0 as number,
+            segment.x1 as number,
+            segment.y1 as number,
+            drawColor
+          );
         }
-        if (payload.side === 'callee' && typeof payload.value === 'string') {
-          setCalleeText(payload.value.slice(0, 3000));
-        }
-      })
-      .on('broadcast', { event: 'clear' }, () => {
+      } else if (payload.event === 'text-area-update' && typeof payload.value === 'string') {
+        if (payload.side === 'caller') setCallerText(payload.value.slice(0, 3000));
+        if (payload.side === 'callee') setCalleeText(payload.value.slice(0, 3000));
+      } else if (payload.event === 'clear') {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-      })
-      .subscribe((status) => {
-        if (isActive) setIsChannelReady(status === 'SUBSCRIBED');
-      });
+      }
+    }, () => setIsChannelReady(true));
 
     return () => {
-      isActive = false;
-      channelRef.current = null;
-      supabase.removeChannel(channel);
+      unsubscribe();
+      setIsChannelReady(false);
+      if (sendTimerRef.current) clearTimeout(sendTimerRef.current);
+      if (textTimerRef.current) clearTimeout(textTimerRef.current);
+      sendTimerRef.current = null;
+      textTimerRef.current = null;
+      pendingSegmentsRef.current = [];
     };
-  }, [roomId, supabase, drawSegment]);
+  }, [callId, drawSegment, peerEmail, senderEmail]);
+
+  const flushPendingSegments = useCallback(() => {
+    sendTimerRef.current = null;
+    const segments = pendingSegmentsRef.current.splice(0, 100);
+    if (segments.length > 0) void sendEvent('draw-batch', { segments });
+  }, [sendEvent]);
 
   const getCanvasPosition = (canvas: HTMLCanvasElement, clientX: number, clientY: number) => {
     const rect = canvas.getBoundingClientRect();
@@ -89,69 +130,67 @@ export function Whiteboard({ roomId, isInitiator }: WhiteboardProps) {
     const cleanText = value.slice(0, 3000);
     if (side === 'caller') setCallerText(cleanText);
     else setCalleeText(cleanText);
-    void channelRef.current?.send({
-      type: 'broadcast',
-      event: 'text-area-update',
-      payload: { side, value: cleanText },
-    });
+
+    if (textTimerRef.current) clearTimeout(textTimerRef.current);
+    textTimerRef.current = setTimeout(() => {
+      textTimerRef.current = null;
+      void sendEvent('text-area-update', { side, value: cleanText });
+    }, 200);
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (!isChannelReady) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const position = getCanvasPosition(canvas, e.clientX, e.clientY);
+    const position = getCanvasPosition(canvas, event.clientX, event.clientY);
     setIsDrawing(true);
-    canvas.setPointerCapture(e.pointerId);
+    canvas.setPointerCapture(event.pointerId);
     canvas.dataset.lastX = position.x.toString();
     canvas.dataset.lastY = position.y.toString();
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (!isDrawing || !isChannelReady) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const position = getCanvasPosition(canvas, e.clientX, e.clientY);
-    const x0 = parseFloat(canvas.dataset.lastX || '0');
-    const y0 = parseFloat(canvas.dataset.lastY || '0');
-    const x1 = position.x;
-    const y1 = position.y;
+    const position = getCanvasPosition(canvas, event.clientX, event.clientY);
+    const segment: DrawSegment = {
+      x0: parseFloat(canvas.dataset.lastX || '0'),
+      y0: parseFloat(canvas.dataset.lastY || '0'),
+      x1: position.x,
+      y1: position.y,
+      drawColor: color,
+    };
 
-    drawSegment(ctx, x0, y0, x1, y1, color);
+    drawSegment(ctx, segment.x0, segment.y0, segment.x1, segment.y1, color);
+    pendingSegmentsRef.current.push(segment);
+    canvas.dataset.lastX = position.x.toString();
+    canvas.dataset.lastY = position.y.toString();
 
-    // Envoi du tracé à l'interlocuteur via Supabase Broadcast
-    void channelRef.current?.send({
-      type: 'broadcast',
-      event: 'draw',
-      payload: { x0, y0, x1, y1, drawColor: color },
-    });
-
-    canvas.dataset.lastX = x1.toString();
-    canvas.dataset.lastY = y1.toString();
+    if (pendingSegmentsRef.current.length >= 100) {
+      if (sendTimerRef.current) clearTimeout(sendTimerRef.current);
+      flushPendingSegments();
+    } else if (!sendTimerRef.current) {
+      sendTimerRef.current = setTimeout(flushPendingSegments, 50);
+    }
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
     setIsDrawing(false);
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
     }
   };
 
   const clearBoard = () => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    void channelRef.current?.send({
-      type: 'broadcast',
-      event: 'clear',
-    });
+    void sendEvent('clear');
   };
 
   return (
@@ -162,7 +201,7 @@ export function Whiteboard({ roomId, isInitiator }: WhiteboardProps) {
           <input
             type="color"
             value={color}
-            onChange={(e) => setColor(e.target.value)}
+            onChange={(event) => setColor(event.target.value)}
             className="w-8 h-8 rounded border-none cursor-pointer bg-transparent"
             title="Choisir la couleur"
           />
@@ -178,7 +217,7 @@ export function Whiteboard({ roomId, isInitiator }: WhiteboardProps) {
 
       {!isChannelReady && (
         <p className="text-xs text-slate-400" role="status">
-          Connexion au tableau partagé...
+          Connexion au tableau partagé via PHP…
         </p>
       )}
 

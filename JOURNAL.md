@@ -8,16 +8,16 @@
 ---
 
 ## Prochaines étapes
-- [ ] Étape 2 : Configuration de Supabase (Authentification & variables d'environnement)
+- [x] Étape 2 : Authentification PHP/MySQL & variables d'environnement
 - [ ] Étape 3 : Mise en place du thème dynamique et de l'accessibilité de base
 - [ ] Étape 4 : Intégration WebRTC pour les appels audio/vidéo
-- [ ] Étape 5 : Partage d'images privé (Supabase Storage)
+- [x] Étape 5 : Partage privé de fichiers via PHP
 - [ ] Étape 6 : Tableau partagé en temps réel
 - [ ] Étape 7 : Tests & Optimisations (STUN/TURN, Mobile, Accessibilité)
 
 
-## Étape 2 : Configuration de Supabase & Authentification
-- **Action** : Ajout du middleware de session et de la page `/login`.
+## Étape 2 : Authentification PHP/MySQL
+- **Action** : Authentification par lien magique, sessions signées et page `/login`.
 - **Fichiers ajoutés** : `src/middleware.ts`, `src/app/login/page.tsx`.
 - **Statut** : Terminé.
 
@@ -34,16 +34,16 @@
 
 
 ## Étape 5 : Journalisation Admin
-- **Action** : Création de la table Supabase `connection_logs` et du service `logger.ts` pour capturer l'e-mail, la date de connexion et l'adresse IP.
+- **Action** : Enregistrement des connexions dans MySQL via l'API PHP.
 - **Fichiers ajoutés/modifiés** : `src/lib/logger.ts`, `src/app/login/page.tsx`.
 - **Statut** : Terminé.
 
 ## Étape 6 : Signalisation WebRTC & Modal d'appel entrant
-- **Action** : Configuration du système de diffusion WebRTC via Supabase Realtime et restriction des accès admin à `adiopasedikh@gmail.com`.
+- **Action** : Signalisation WebRTC et présence via l'API PHP, avec restriction des accès admin.
 - **Fichiers ajoutés/modifiés** : `src/lib/webrtc.ts`, `src/components/call/IncomingCallModal.tsx`.
 - **Statut** : Terminé.
 
 ## Étape 7 : Collaboration en temps réel (Tableau & Fichiers)
-- **Action** : Création du composant Canvas synchrone `Whiteboard` (Supabase Realtime Broadcast) et du composant de téléchargement partagé `FileShare` (Supabase Storage).
+- **Action** : Tableau blanc synchronisé par signaux PHP et partage de fichiers via le backend PHP.
 - **Fichiers ajoutés** : `src/components/collaboration/Whiteboard.tsx`, `src/components/collaboration/FileShare.tsx`.
 - **Statut** : Terminé.

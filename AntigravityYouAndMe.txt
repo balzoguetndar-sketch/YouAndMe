@@ -72,7 +72,7 @@ B. Causes techniques identifiées et réparations apportées :
      * Cible distante : https://www.youandme.cloud
      * Package ID : cloud.youandme.app
    - Protection des clés secrètes (.gitignore) :
-     * Verrouillage strict de tous les fichiers .env*, des clés Stripe et Supabase.
+     * Verrouillage strict de tous les fichiers .env* et des clés Stripe.
      * Exclusion des certificats et clés Android (*.jks, *.keystore, *.pem, *.key).
    - Protection du code source web (next.config.ts) :
      * productionBrowserSourceMaps: false (code JavaScript minifié, non inspectable).

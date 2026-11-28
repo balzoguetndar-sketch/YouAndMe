@@ -2,13 +2,13 @@
 
 import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { createClient } from '@/src/lib/supabase/clients';
+import phpApi from '@/src/lib/phpClient';
 
 type Banner = {
   id: string;
   title: string;
   image_url: string;
-  target_url?: string;
+  target_url?: string | null;
 };
 
 const DEFAULT_BANNERS: Banner[] = [
@@ -29,43 +29,22 @@ const DEFAULT_BANNERS: Banner[] = [
 export function BannerCarousel() {
   const [banners, setBanners] = useState<Banner[]>(DEFAULT_BANNERS);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const supabase = createClient();
-
   useEffect(() => {
     let active = true;
     const fetchBanners = async () => {
       try {
-        // Si le backend PHP est activé, récupérer les bannières depuis l'API PHP
-        if (process.env.NEXT_PUBLIC_PHP_API_URL) {
-          const res = await fetch('/api/banners');
-          if (res.ok) {
-            const json = await res.json();
-            const list = Array.isArray(json) ? json : (json?.banners || []);
-            if (active && Array.isArray(list) && list.length > 0) {
-              setBanners(list);
-              setCurrentIndex(0);
-              return;
-            }
-          }
-        }
-
-        // Sinon ou en repli, utiliser Supabase
-        const { data, error } = await supabase
-          .from('banners')
-          .select('*')
-          .eq('active', true);
-
-        if (active && !error && Array.isArray(data) && data.length > 0) {
+        const { banners: data } = await phpApi.banners.getPublic();
+        if (active && data.length > 0) {
           setBanners(data);
           setCurrentIndex(0);
         }
-      } catch {
-        // En cas d'erreur réseau, conserve les bannières par défaut
+      } catch (error) {
+        console.warn('Impossible de charger les bannières PHP :', error);
       }
     };
     fetchBanners();
     return () => { active = false; };
-  }, [supabase]);
+  }, []);
 
   useEffect(() => {
     if (banners.length <= 1) return;

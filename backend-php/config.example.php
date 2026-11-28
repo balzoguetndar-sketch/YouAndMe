@@ -44,8 +44,12 @@ return [
 
     // Stripe (pour les dons et abonnements)
     'stripe' => [
-        'secret_key'      => '',
-        'webhook_secret'  => '',
+        'secret_key'      => getenv('STRIPE_SECRET_KEY') ?: '',
+        'webhook_secret'  => getenv('STRIPE_WEBHOOK_SECRET') ?: '',
+        'price_ids'       => [
+            'ad_supported' => getenv('STRIPE_PRICE_YOU_5_AN') ?: '',
+            'no_ads'       => getenv('STRIPE_PRICE_YOU_12_AN') ?: '',
+        ],
     ],
 
     // Metered TURN; the 20 GB tier uses a local ICE array instead of the TURN REST API.
@@ -55,4 +59,3 @@ return [
         'api_key'  => getenv('METERED_API_KEY') ?: '',
     ],
 ];
-

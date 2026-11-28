@@ -10,10 +10,10 @@ Projet : You&Me (YaM) — Communication Vidéo & Audio P2P Sécurisée & Éphém
 ### A. Connexion Mobile & Émulation (Page `/login`)
 - **Problème rencontré** : L'accès à la page de connexion échouait lors des tests sur mobile ou émulateur via le tunnel ngrok.
 - **Causes techniques identifiées** :
-  1. *Dépendance à Supabase Anonymous Auth* : `signInAnonymously()` échoue si l'authentification anonyme est désactivée dans la console Supabase du projet.
+  1. *Dépendance à l'authentification cloud* : l'ancienne connexion anonyme a été remplacée par l'authentification PHP/MySQL par lien magique.
   2. *Interception ngrok Free Tier* : ngrok affiche une page intermédiaire bloquante sur mobile tant que le bouton "Visit Site" n'est pas cliqué.
   3. *Restriction HTTPS sur navigateurs mobiles* : iOS Safari et Chrome Android bloquent l'accès aux flux caméra/micro si l'URL n'est pas en `https://`.
-  4. *Synchronisation des cookies et Middleware Next.js* : Le middleware redirigeait en boucle si le cookie de session Supabase n'était pas instantanément synchronisé après soumission.
+  4. *Synchronisation des cookies et Middleware Next.js* : le middleware redirigeait en boucle si le cookie de session n'était pas instantanément synchronisé après soumission.
 
 ### B. Flux Vidéo / Audio WebRTC (Le point bloquant P2P)
 - **Problème rencontré** : Deux appareils (PC et smartphone) ne pouvaient pas établir de liaison vidéo/audio mutuelle.
@@ -40,7 +40,7 @@ Projet : You&Me (YaM) — Communication Vidéo & Audio P2P Sécurisée & Éphém
 ### 📁 1. Module WebRTC & Présence Temps Réel (`src/lib/webrtc.ts`)
 - **Ajout des serveurs STUN publics de Google** (`stun:stun.l.google.com:19302`, `stun1`, `stun2`, etc.) pour permettre aux smartphones (en 4G/Wi-Fi) de joindre un PC distant.
 - **Ajout de la signalisation complète** : Événements `call-request`, `call-accepted`, `call-rejected`, `offer`, `answer`, `ice-candidate`, `call-ended`.
-- **Ajout de `subscribeToPresence`** via Supabase Realtime Channel Presence :
+- **Présence en ligne/hors ligne** via les points de présence PHP :
   - Détection immédiate du statut **En ligne** (vert) ou **Hors ligne** (orange).
   - Mise à jour dynamique automatique : si un interlocuteur se connecte plus tard, l'interface active instantanément l'appel direct sans recharger la page.
 
