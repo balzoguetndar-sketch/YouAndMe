@@ -86,6 +86,7 @@ export function PricingPlans({ compact = false }: PricingPlansProps) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          planId: plan.id,
           priceId: plan.priceId,
           supportAmount: plan.flexibleSupport ? amount : undefined,
           email: sessionStorage.getItem('yam_user_email') || undefined,

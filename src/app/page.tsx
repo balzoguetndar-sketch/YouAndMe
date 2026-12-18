@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/src/lib/supabase/clients';
 import { BannerCarousel } from '@/src/components/banner/BannerCarousel';
 import { ActiveCallRoom } from '@/src/components/call/ActiveCallRoom';
 import { VideoRoom } from '@/src/components/call/VideoRoom';
@@ -22,6 +21,7 @@ import { UsageLimitModal } from '@/src/components/subscription/UsageLimitModal';
 import { ContactList } from '@/src/components/contact/ContactList';
 import { ADMIN_EMAIL } from '@/src/lib/validation';
 import { initTabCoordinator } from '@/src/lib/tabCoordinator';
+import phpApi from '@/src/lib/phpClient';
 
 type Ambience = 'neutral' | 'love' | 'family' | 'couple' | 'friendship';
 type CallType = 'video' | 'audio';
@@ -73,8 +73,6 @@ export default function HomePage() {
   const recordedChunksRef = useRef<Blob[]>([]);
   const handledCallRequestIdsRef = useRef(new Set<string>());
 
-  const supabase = createClient();
-
   // 1. Déverrouillage Audio automatique au premier clic/contact
   useEffect(() => {
     const handleUnlock = () => {
@@ -118,9 +116,9 @@ export default function HomePage() {
         }
 
         if (response.status === 401 || response.status === 409) {
-          try {
-            await supabase.auth.signOut({ scope: 'local' });
-          } catch {}
+          await phpApi.auth.logout().catch((error) => {
+            console.warn('Erreur lors de l’expiration de la session PHP :', error);
+          });
           await fetch('/api/auth/admin/logout', { method: 'POST' }).catch(() => {});
           sessionStorage.removeItem('yam_user_email');
           sessionStorage.removeItem('yam_session_active');
@@ -178,7 +176,7 @@ export default function HomePage() {
     };
 
     initAuth();
-  }, [router, supabase]);
+  }, [router]);
 
   // Coordination inter-onglets (Règle 1 : session unique par e-mail, étanchéité des e-mails différents)
   useEffect(() => {
@@ -216,7 +214,9 @@ export default function HomePage() {
           credentials: 'include',
         });
         if (response.status === 401 || response.status === 409) {
-          await supabase.auth.signOut({ scope: 'local' });
+          await phpApi.auth.logout().catch((error) => {
+            console.warn('Erreur lors de l’expiration de la session PHP :', error);
+          });
           await fetch('/api/auth/admin/logout', { method: 'POST' }).catch(() => {});
           sessionStorage.removeItem('yam_user_email');
           sessionStorage.removeItem('yam_session_active');
@@ -243,7 +243,7 @@ export default function HomePage() {
       window.removeEventListener('focus', checkWhenVisible);
       document.removeEventListener('visibilitychange', checkWhenVisible);
     };
-  }, [currentUserEmail, isAdminUser, router, supabase]);
+  }, [currentUserEmail, isAdminUser, router]);
 
   // 3. Gestion de la présence en temps réel et signalisation d'appels entrants
   useEffect(() => {

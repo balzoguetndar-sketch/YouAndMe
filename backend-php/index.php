@@ -33,11 +33,13 @@ require_once __DIR__ . '/src/Middleware/Cors.php';
 require_once __DIR__ . '/src/Controllers/AuthController.php';
 require_once __DIR__ . '/src/Controllers/ContactsController.php';
 require_once __DIR__ . '/src/Controllers/UsageController.php';
+require_once __DIR__ . '/src/Controllers/AdminLicensesController.php';
 require_once __DIR__ . '/src/Controllers/WebRTCController.php';
 require_once __DIR__ . '/src/Controllers/BannersController.php';
 require_once __DIR__ . '/src/Controllers/LogsController.php';
 require_once __DIR__ . '/src/Controllers/StripeController.php';
 require_once __DIR__ . '/src/Controllers/FilesController.php';
+require_once __DIR__ . '/src/Controllers/SettingsController.php';
 
 // 4. Exécution du middleware CORS pour Vercel
 Cors::handle($config['cors']['allowed_origins'] ?? []);
@@ -145,7 +147,15 @@ try {
             (new UsageController($config))->handleUsage();
             break;
 
+        case 'POST admin/licenses':
+            (new AdminLicensesController($config))->handle();
+            break;
+
         // --- Signalement WebRTC 100% PHP/MySQL ---
+        case 'GET webrtc/turn-credentials':
+            (new WebRTCController($config))->getTurnCredentials();
+            break;
+
         case 'POST webrtc/signal':
             (new WebRTCController($config))->sendSignal();
             break;
@@ -164,6 +174,14 @@ try {
             (new BannersController($config))->listPublic();
             break;
 
+        case 'GET room-settings':
+            (new SettingsController($config))->getRoomSettings();
+            break;
+
+        case 'PUT admin/room-settings':
+            (new SettingsController($config))->updateRoomSettings();
+            break;
+
         case 'GET admin/banners':
             (new BannersController($config))->listAdmin();
             break;
@@ -173,6 +191,7 @@ try {
             break;
 
         case 'PUT admin/banners':
+        case 'PATCH admin/banners':
             (new BannersController($config))->update();
             break;
 
@@ -196,6 +215,7 @@ try {
 
         // --- Paiements & Stripe ---
         case 'POST checkout':
+        case 'POST stripe/checkout':
             (new StripeController($config))->createCheckoutSession();
             break;
 
@@ -209,7 +229,11 @@ try {
             break;
 
         case 'GET collaboration/files':
-            (new FilesController($config))->download();
+            if (isset($_GET['file'])) {
+                (new FilesController($config))->download();
+            } else {
+                (new FilesController($config))->list();
+            }
             break;
 
         // --- 404 Route non trouvée ---
@@ -220,4 +244,3 @@ try {
 } catch (Throwable $e) {
     Response::error('Erreur interne du serveur : ' . $e->getMessage(), 500);
 }
-

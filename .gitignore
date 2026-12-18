@@ -48,13 +48,12 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (secrets, clés API, Supabase, Stripe)
+# env files (secrets, clés API, Stripe)
 .env*
 !.env.example
 
 # vercel
 .vercel
-/supabase/.temp/
 
 # typescript
 *.tsbuildinfo
@@ -63,4 +62,9 @@ yarn-error.log*
 backend-php/mysql-data/
 backend-php/storage/
 next-env.d.ts
+
+# logs & temporary files
+*.log
+*.bak
+packagejson copy.bak
 

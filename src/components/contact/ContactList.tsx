@@ -76,7 +76,7 @@ export function ContactList({ currentUserEmail, onlineUsers, onSelectContact }: 
           throw new Error(data.error || 'Impossible de charger les contacts.');
         }
 
-        // 3. Vérifier que l'identité Supabase authentifiée correspond bien au compte actif
+        // Vérifier que l'identité PHP authentifiée correspond au compte actif
         if (data.userEmail && data.userEmail.toLowerCase().trim() !== cleanEmail) {
           throw new Error('L’identité de session authentifiée ne correspond pas au compte actif.');
         }

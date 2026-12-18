@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   allowedDevOrigins: [
     "192.168.43.133",
     "192.168.43.133:3000",
@@ -21,7 +22,7 @@ const nextConfig: NextConfig = {
     remotePatterns: [{ protocol: 'https', hostname: '**' }],
   },
   async rewrites() {
-    const phpApiUrl = process.env.NEXT_PUBLIC_PHP_API_URL;
+    const phpApiUrl = process.env.NEXT_PUBLIC_PHP_API_URL || 'https://bd.youandme.cloud';
     if (phpApiUrl) {
       return {
         beforeFiles: [

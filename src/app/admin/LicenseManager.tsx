@@ -103,7 +103,7 @@ export function LicenseManager() {
         <h2 className="text-base sm:text-lg font-bold text-slate-200 flex items-center gap-2">
           <span>🔑</span> Gestion & Rectification des Licences Utilisateurs
         </h2>
-        <span className="text-xs text-indigo-400 font-medium">Mise à jour sécurisée via Service Role</span>
+        <span className="text-xs text-indigo-400 font-medium">Mise à jour sécurisée via PHP/MySQL</span>
       </div>
 
       <form onSubmit={handleAssignLicense} className="space-y-4">

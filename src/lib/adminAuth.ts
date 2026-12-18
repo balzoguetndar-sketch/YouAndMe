@@ -28,7 +28,7 @@ function decodeBase64Url(value: string): Uint8Array {
   }
 
 async function getSigningKey(purpose: 'session' | 'pin'): Promise<CryptoKey> {
-  const secret = process.env.ADMIN_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const secret = process.env.ADMIN_SESSION_SECRET;
   if (!secret) {
     throw new Error('Admin session signing secret is not configured.');
   }

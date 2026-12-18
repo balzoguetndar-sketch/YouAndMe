@@ -24,7 +24,10 @@ class StripeController {
         $user = $this->auth->authenticate();
         $email = $user['email'];
 
-        $secretKey = $this->config['stripe']['secret_key'] ?? '';
+        $secretKey = trim((string)($this->config['stripe']['secret_key'] ?? ''));
+        if ($secretKey === '') {
+            $secretKey = trim((string)(getenv('STRIPE_SECRET_KEY') ?: ''));
+        }
         if (empty($secretKey)) {
             Response::error('Clé Stripe serveur non configurée.', 503);
         }
@@ -49,14 +52,26 @@ class StripeController {
             $postFields['line_items[0][price_data][product_data][name]'] = 'Soutien au projet You&Me';
             $postFields['line_items[0][price_data][unit_amount]'] = $supportAmount * 100;
             $postFields['line_items[0][quantity]'] = 1;
+            $postFields['metadata[planId]'] = 'supporter';
             $postFields['metadata[plan]'] = 'supporter';
         } else {
+            $planId = trim((string)($data['planId'] ?? ''));
             $priceId = trim((string)($data['priceId'] ?? ''));
-            if (empty($priceId)) {
+            $priceIds = $this->config['stripe']['price_ids'] ?? [];
+            $expectedPriceId = $priceIds[$planId] ?? '';
+            if (!in_array($planId, ['ad_supported', 'no_ads'], true)) {
+                Response::error('Formule invalide.', 400);
+            }
+            if ($expectedPriceId === '') {
+                Response::error('Identifiant Stripe de la formule non configuré sur le backend.', 503);
+            }
+            if ($priceId === '' || !hash_equals((string)$expectedPriceId, $priceId)) {
                 Response::error('Formule invalide.', 400);
             }
             $postFields['line_items[0][price]'] = $priceId;
             $postFields['line_items[0][quantity]'] = 1;
+            $postFields['metadata[planId]'] = $planId;
+            $postFields['metadata[plan]'] = $planId;
         }
 
         // Appel direct à l'API Stripe en cURL (sans dépendance externe)
@@ -90,39 +105,76 @@ class StripeController {
     public function handleWebhook(): void {
         $payload = file_get_contents('php://input');
         $sigHeader = $_SERVER['HTTP_STRIPE_SIGNATURE'] ?? '';
-        $webhookSecret = $this->config['stripe']['webhook_secret'] ?? '';
+        $webhookSecret = trim((string)($this->config['stripe']['webhook_secret'] ?? ''));
+        if ($webhookSecret === '') {
+            $webhookSecret = trim((string)(getenv('STRIPE_WEBHOOK_SECRET') ?: ''));
+        }
 
         $event = json_decode($payload, true);
         if (!is_array($event) || empty($event['type'])) {
             Response::error('Payload webhook invalide.', 400);
         }
 
-        // Si le secret webhook est configuré, on valide la signature HMAC SHA256
-        if (!empty($webhookSecret) && !empty($sigHeader)) {
-            if (!$this->verifyStripeSignature($payload, $sigHeader, $webhookSecret)) {
-                Response::error('Signature Stripe invalide.', 400);
-            }
+        if (empty($webhookSecret)) {
+            Response::error('Secret webhook Stripe non configuré.', 503);
+        }
+        if (empty($sigHeader) || !$this->verifyStripeSignature($payload, $sigHeader, $webhookSecret)) {
+            Response::error('Signature Stripe invalide.', 400);
         }
 
         if ($event['type'] === 'checkout.session.completed') {
             $session = $event['data']['object'] ?? [];
             $customerEmail = strtolower(trim((string)($session['metadata']['user_email'] ?? $session['customer_details']['email'] ?? '')));
-            $plan = $session['metadata']['plan'] ?? 'supporter';
+            $plan = $session['metadata']['planId'] ?? $session['metadata']['plan'] ?? '';
             $amountTotal = ((float)($session['amount_total'] ?? 0)) / 100.0;
             $paymentId = $session['payment_intent'] ?? $session['id'] ?? null;
 
-            if (!empty($customerEmail)) {
+            if (!empty($customerEmail) && in_array($plan, ['ad_supported', 'no_ads', 'supporter'], true)) {
                 $now = date('Y-m-d H:i:s');
-                // 1. Mise à jour de la licence dans user_usage
-                $stmt = $this->pdo->prepare('
-                    REPLACE INTO user_usage (
-                        email, has_license, license_key, license_tier,
-                        license_status, quota_unlimited, advertising_enabled, updated_at
-                    ) VALUES (
-                        ?, 1, "stripe-supporter", ?, "active", 1, 0, ?
-                    )
-                ');
-                $stmt->execute([$customerEmail, $plan, $now]);
+                $licensedUntil = $plan === 'supporter'
+                    ? null
+                    : date('Y-m-d H:i:s', strtotime('+1 year'));
+                $advertisingEnabled = $plan === 'ad_supported' ? 1 : 0;
+                $licenseKey = $plan === 'supporter'
+                    ? 'stripe-supporter'
+                    : 'stripe-annual:' . $licensedUntil;
+
+                $stmt = $this->pdo->prepare('SELECT email FROM user_usage WHERE email = ?');
+                $stmt->execute([$customerEmail]);
+                if ($stmt->fetch()) {
+                    $stmtUpdate = $this->pdo->prepare('
+                        UPDATE user_usage
+                        SET has_license = 1, license_key = ?, license_tier = ?,
+                            license_status = "active", licensed_until = ?,
+                            quota_unlimited = 1, advertising_enabled = ?, updated_at = ?
+                        WHERE email = ?
+                    ');
+                    $stmtUpdate->execute([
+                        $licenseKey,
+                        $plan,
+                        $licensedUntil,
+                        $advertisingEnabled,
+                        $now,
+                        $customerEmail,
+                    ]);
+                } else {
+                    $stmtInsert = $this->pdo->prepare('
+                        INSERT INTO user_usage (
+                            email, usage_count, has_license, license_key, license_tier,
+                            license_status, licensed_until, quota_unlimited,
+                            advertising_enabled, created_at, updated_at
+                        ) VALUES (?, 0, 1, ?, ?, "active", ?, 1, ?, ?, ?)
+                    ');
+                    $stmtInsert->execute([
+                        $customerEmail,
+                        $licenseKey,
+                        $plan,
+                        $licensedUntil,
+                        $advertisingEnabled,
+                        $now,
+                        $now,
+                    ]);
+                }
 
                 // 2. Enregistrement dans la table des dons
                 $stmtDonation = $this->pdo->prepare('

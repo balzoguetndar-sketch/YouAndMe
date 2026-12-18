@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/src/lib/supabase/clients';
 import { logUserConnection, clearSessionConnectionLog } from '@/src/lib/logger';
 import { BannerCarousel } from '@/src/components/banner/BannerCarousel';
 import { PrivacyManifesto } from '@/src/components/layout/PrivacyManifesto';
 import { validateEmail, ADMIN_EMAIL } from '@/src/lib/validation';
 import { broadcastSessionChange } from '@/src/lib/tabCoordinator';
+import phpApi from '@/src/lib/phpClient';
 
 const MAGIC_HANDOFF_STORAGE_KEY = 'yam_magic_handoff';
 const MAGIC_HANDOFF_TTL_MS = 15 * 60 * 1000;
@@ -15,10 +15,11 @@ const HANDOFF_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]
 
 type MagicHandoff = { id: string; email: string; createdAt: number };
 
-type HandoffCredential =
-  | { type: 'token_hash'; value: string }
-  | { type: 'code'; value: string }
-  | { type: 'session'; accessToken: string; refreshToken: string };
+type HandoffCredential = {
+  type: 'session';
+  accessToken: string;
+  refreshToken: string;
+};
 
 function generateMagicHandoffId(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -64,27 +65,13 @@ export default function LoginPage() {
   const [pendingHandoff, setPendingHandoff] = useState<MagicHandoff | null>(null);
 
   const router = useRouter();
-  const supabase = createClient();
 
   useEffect(() => {
     const savedEmail = localStorage.getItem('yam_user_email');
-    let active = true;
-    void supabase.auth.getUser().then(({ data }) => {
-      if (!active) return;
-      const userEmail = data.user?.email?.trim().toLowerCase();
-      const remembered = userEmail && data.user?.email_confirmed_at && userEmail !== ADMIN_EMAIL.toLowerCase()
-        ? userEmail
-        : savedEmail;
-      if (remembered) {
-        setEmail((prev) => (prev ? prev : remembered));
-      }
-      if (userEmail && data.user?.email_confirmed_at && userEmail !== ADMIN_EMAIL.toLowerCase()) {
-        localStorage.setItem('yam_user_email', userEmail);
-      }
-    });
-
-    return () => { active = false; };
-  }, [supabase]);
+    if (savedEmail && savedEmail.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+      setEmail((previous) => previous || savedEmail);
+    }
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -133,132 +120,26 @@ export default function LoginPage() {
     };
 
     const finishHandoff = async (credential: HandoffCredential) => {
-      const isPhpBackend = Boolean(process.env.NEXT_PUBLIC_PHP_API_URL);
-
-      // --- Mode PHP / MySQL ---
-      if (isPhpBackend) {
-        let tokenToUse: string | null = null;
-
-        if (credential.type === 'session' && credential.accessToken) {
-          tokenToUse = credential.accessToken;
-        } else if (credential.type === 'token_hash' && credential.value) {
-          // Si le lien reçu contient un jeton brut, le valider via l'API PHP
-          const verifyRes = await fetch('/api/auth/magic-link/verify', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: credential.value, handoffId: pendingHandoff.id }),
-          });
-          const verifyData = (await verifyRes.json()) as { token?: string; error?: string };
-          if (!verifyRes.ok || !verifyData.token) {
-            throw new Error(verifyData.error || 'Impossible de vérifier le lien magique.');
-          }
-          tokenToUse = verifyData.token;
-        } else {
-          tokenToUse = localStorage.getItem('yam_php_token') || sessionStorage.getItem('yam_php_token');
-        }
-
-        if (tokenToUse) {
-          localStorage.setItem('yam_php_token', tokenToUse);
-          sessionStorage.setItem('yam_php_token', tokenToUse);
-        }
-
-        const sessionHeaders: Record<string, string> = {
-          'Content-Type': 'application/json',
-          'x-yam-session-action': 'activate',
-        };
-        if (tokenToUse) {
-          sessionHeaders['Authorization'] = `Bearer ${tokenToUse}`;
-        }
-
-        let emailToUse = pendingHandoff.email;
-        try {
-          const response = await fetch('/api/auth/session', {
-            method: 'POST',
-            cache: 'no-store',
-            headers: sessionHeaders,
-            body: tokenToUse ? JSON.stringify({ token: tokenToUse }) : undefined,
-            credentials: 'include',
-          });
-          const sessionData = await response.json() as { email?: string; error?: string };
-          if (response.ok && sessionData.email) {
-            emailToUse = sessionData.email;
-          }
-        } catch {
-          // Token déjà validé par le handoff
-        }
-
-        await fetch('/api/auth/magic-link/handoff', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ handoffId: pendingHandoff.id, acknowledge: true }),
-        }).catch(() => {});
-
-        clearPendingHandoff('');
-        sessionStorage.setItem('yam_user_email', emailToUse);
-        sessionStorage.setItem('yam_session_active', 'true');
-        localStorage.setItem('yam_user_email', emailToUse);
-        clearSessionConnectionLog(emailToUse);
-        await logUserConnection(emailToUse);
-        router.replace('/');
-        return;
+      if (credential.type !== 'session' || !credential.accessToken) {
+        throw new Error('Le transfert de connexion PHP ne contient pas de session valide.');
       }
 
-      // --- Mode Supabase classique ---
-      const { data: existingUser } = await supabase.auth.getUser();
-      const existingEmail = existingUser.user?.email?.trim().toLowerCase();
-
-      if (existingEmail !== pendingHandoff.email) {
-        if (credential.type === 'token_hash') {
-          const { error: verifyError } = await supabase.auth.verifyOtp({
-            token_hash: credential.value,
-            type: 'magiclink',
-          });
-          if (verifyError) throw verifyError;
-        } else if (credential.type === 'code') {
-          const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(credential.value);
-          if (exchangeError) throw exchangeError;
-        } else {
-          const { error: setSessionError } = await supabase.auth.setSession({
-            access_token: credential.accessToken,
-            refresh_token: credential.refreshToken,
-          });
-          if (setSessionError) throw setSessionError;
-        }
-      }
-
-      const { data: verifiedUser } = await supabase.auth.getUser();
-      const verifiedEmail = verifiedUser.user?.email?.trim().toLowerCase();
-      if (verifiedEmail !== pendingHandoff.email || !verifiedUser.user?.email_confirmed_at) {
-        await supabase.auth.signOut({ scope: 'local' });
+      phpApi.setToken(credential.accessToken);
+      sessionStorage.setItem('yam_php_token', credential.accessToken);
+      const sessionData = await phpApi.auth.getSession();
+      const emailToUse = sessionData.email.toLowerCase().trim();
+      if (emailToUse !== pendingHandoff.email.toLowerCase().trim()) {
+        phpApi.setToken(null);
         throw new Error('Le lien reçu ne correspond pas à l’adresse demandée.');
       }
 
-      const response = await fetch('/api/auth/session', {
-        method: 'POST',
-        cache: 'no-store',
-        headers: { 'x-yam-session-action': 'activate' },
-      });
-      const sessionData = await response.json() as { email?: string; error?: string };
-      if (!response.ok || sessionData.email !== pendingHandoff.email) {
-        throw new Error(sessionData.error || 'Impossible de finaliser la connexion dans ce navigateur.');
-      }
-
-      const acknowledgeResponse = await fetch('/api/auth/magic-link/handoff', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ handoffId: pendingHandoff.id, acknowledge: true }),
-      });
-      if (!acknowledgeResponse.ok) {
-        const acknowledgeData = await acknowledgeResponse.json() as { error?: string };
-        throw new Error(acknowledgeData.error || 'Impossible de terminer le transfert du lien.');
-      }
-
+      await phpApi.auth.confirmMagicLinkHandoff(pendingHandoff.id, { acknowledge: true });
       clearPendingHandoff('');
-      sessionStorage.setItem('yam_user_email', sessionData.email);
+      sessionStorage.setItem('yam_user_email', emailToUse);
       sessionStorage.setItem('yam_session_active', 'true');
-      localStorage.setItem('yam_user_email', sessionData.email);
-      clearSessionConnectionLog(sessionData.email);
-      await logUserConnection(sessionData.email);
+      localStorage.setItem('yam_user_email', emailToUse);
+      clearSessionConnectionLog(emailToUse);
+      await logUserConnection(emailToUse);
       router.replace('/');
     };
 
@@ -334,7 +215,7 @@ export default function LoginPage() {
       window.removeEventListener('storage', handleStorage);
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [pendingHandoff, router, supabase]);
+  }, [pendingHandoff, router]);
 
   // Étape 1 : Saisie de l'adresse e-mail
   const handleEmailSubmit = async (e?: React.FormEvent<HTMLFormElement>) => {
@@ -565,7 +446,7 @@ export default function LoginPage() {
 
         {/* ÉTAPE 1 : Saisie de l'adresse e-mail */}
         {step === 'email' && (
-          <form onSubmit={handleEmailSubmit} action="javascript:void(0);" className="space-y-5" noValidate>
+          <form onSubmit={handleEmailSubmit} className="space-y-5" noValidate>
             <div>
               <label htmlFor="email" className="block text-xs sm:text-sm font-medium text-slate-200 mb-1.5">
                 Votre adresse e-mail

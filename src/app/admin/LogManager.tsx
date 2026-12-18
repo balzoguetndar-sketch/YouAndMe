@@ -17,6 +17,7 @@ export type ConnectionLog = {
 interface LogManagerProps {
   initialLogs?: ConnectionLog[];
   initialError?: string | null;
+  onLogsChange?: (logs: ConnectionLog[]) => void;
 }
 
 async function loadLogs(): Promise<ConnectionLog[]> {
@@ -41,7 +42,7 @@ async function loadLogs(): Promise<ConnectionLog[]> {
   }));
 }
 
-export function LogManager({ initialLogs = [], initialError = null }: LogManagerProps) {
+export function LogManager({ initialLogs = [], initialError = null, onLogsChange }: LogManagerProps) {
   const [logs, setLogs] = useState<ConnectionLog[]>(initialLogs);
   const [loading, setLoading] = useState(initialLogs.length === 0 && !initialError);
   const [purging, setPurging] = useState(false);
@@ -53,7 +54,9 @@ export function LogManager({ initialLogs = [], initialError = null }: LogManager
   const fetchLogs = async () => {
     setLoading(true);
     try {
-      setLogs(await loadLogs());
+      const loadedLogs = await loadLogs();
+      setLogs(loadedLogs);
+      onLogsChange?.(loadedLogs);
       setLoadError(null);
       setSessionExpired(false);
     } catch (e: unknown) {
@@ -76,6 +79,7 @@ export function LogManager({ initialLogs = [], initialError = null }: LogManager
         const loadedLogs = await loadLogs();
         if (isMounted) {
           setLogs(loadedLogs);
+          onLogsChange?.(loadedLogs);
           setLoadError(null);
           setSessionExpired(false);
         }
@@ -104,7 +108,7 @@ export function LogManager({ initialLogs = [], initialError = null }: LogManager
       isMounted = false;
       if (intervalId) window.clearInterval(intervalId);
     };
-  }, []);
+  }, [onLogsChange]);
 
   const showFeedback = (text: string, type: 'success' | 'error' = 'success') => {
     setFeedbackMsg({ text, type });
@@ -132,6 +136,7 @@ export function LogManager({ initialLogs = [], initialError = null }: LogManager
 
       showFeedback('✅ Tous les journaux de connexion ont été supprimés avec succès.');
       setLogs([]);
+      onLogsChange?.([]);
     } catch (error: unknown) {
       showFeedback(`Erreur : ${error instanceof Error ? error.message : 'Erreur inconnue'}`, 'error');
     } finally {
@@ -185,7 +190,7 @@ export function LogManager({ initialLogs = [], initialError = null }: LogManager
         <div role="alert" className="rounded-xl border border-amber-800/70 bg-amber-950/50 p-4 text-sm text-amber-200 flex flex-wrap items-center justify-between gap-3 shadow-lg animate-in fade-in">
           <div className="space-y-1">
             <p className="font-bold flex items-center gap-2 text-amber-100">
-              <span>⚠️</span> Indisponibilité temporaire des journaux Supabase
+              <span>⚠️</span> Indisponibilité temporaire des journaux PHP/MySQL
             </p>
             <p className="text-xs text-amber-300/80 font-mono">
               {loadError}

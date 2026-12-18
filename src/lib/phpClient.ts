@@ -4,7 +4,7 @@
  */
 
 const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_PHP_API_URL || 'http://localhost:8000'
+  process.env.NEXT_PUBLIC_PHP_API_URL || 'https://bd.youandme.cloud'
 ).replace(/\/+$/, '');
 
 const TOKEN_STORAGE_KEY = 'yam_php_token';
@@ -124,6 +124,24 @@ class PhpApiClient {
       return data;
     },
 
+    verifyMagicLink: async (token: string, handoffId?: string) => {
+      const data = await this.request<{
+        success: boolean;
+        email: string;
+        userId: string;
+        token: string;
+        sessionToken: string;
+      }>('auth/magic-link/verify', {
+        method: 'POST',
+        body: JSON.stringify({ token, handoffId }),
+      });
+
+      if (data.token) {
+        this.setToken(data.token, true);
+      }
+      return data;
+    },
+
     sendMagicLink: async (email: string, handoffId: string) => {
       return this.request<{ success: boolean; message: string; devLink?: string }>(
         'auth/magic-link',
@@ -138,10 +156,13 @@ class PhpApiClient {
       );
     },
 
-    confirmMagicLinkHandoff: async (handoffId: string, credential: unknown) => {
+    confirmMagicLinkHandoff: async (
+      handoffId: string,
+      payload: { credential?: unknown; acknowledge?: boolean }
+    ) => {
       return this.request<{ success: boolean }>(
         'auth/magic-link/handoff',
-        { method: 'POST', body: JSON.stringify({ handoffId, credential }) }
+        { method: 'POST', body: JSON.stringify({ handoffId, ...payload }) }
       );
     },
 
@@ -226,6 +247,13 @@ class PhpApiClient {
   // 4. Signalement WebRTC (100% PHP / Mutualisé)
   // ============================================================================
   public webrtc = {
+    getTurnCredentials: async () => {
+      return this.request<{ iceServers: RTCIceServer[] }>(
+        'webrtc/turn-credentials',
+        { method: 'GET' }
+      );
+    },
+
     sendSignal: async (targetEmail: string, signal: unknown) => {
       return this.request<{ success: boolean }>(
         'webrtc/signal',
@@ -293,6 +321,22 @@ class PhpApiClient {
   };
 
   // ============================================================================
+  // Réglages des salles d'appel
+  // ============================================================================
+  public settings = {
+    getRoom: async () => {
+      return this.request<{ showPricing: boolean }>('room-settings', { method: 'GET' });
+    },
+
+    updateRoom: async (settings: { showPricing: boolean }) => {
+      return this.request<{ success: boolean }>('admin/room-settings', {
+        method: 'PUT',
+        body: JSON.stringify(settings),
+      });
+    },
+  };
+
+  // ============================================================================
   // 6. Journal des Connexions
   // ============================================================================
   public logs = {
@@ -330,6 +374,21 @@ class PhpApiClient {
   // 8. Fichiers Partagés en Session
   // ============================================================================
   public files = {
+    list: async (peerEmail: string) => {
+      return this.request<{
+        files: Array<{
+          id: string;
+          name: string;
+          path: string;
+          size: number;
+          contentType: string;
+          createdAt: string;
+          url: string;
+          downloadUrl: string;
+        }>;
+      }>(`collaboration/files?peer=${encodeURIComponent(peerEmail)}`, { method: 'GET' });
+    },
+
     upload: async (targetEmail: string, file: File) => {
       const formData = new FormData();
       formData.append('targetEmail', targetEmail);
@@ -345,4 +404,3 @@ class PhpApiClient {
 
 export const phpApi = new PhpApiClient();
 export default phpApi;
-

@@ -40,10 +40,17 @@ class FilesController {
             Response::error('Destinataire requis.', 400);
         }
 
+        $targetEmail = strtolower(trim($targetEmail));
+        if (!filter_var($targetEmail, FILTER_VALIDATE_EMAIL) || $targetEmail === strtolower($senderEmail)) {
+            Response::error('Destinataire invalide.', 400);
+        }
+
         $room = $this->getRoomFolder($senderEmail, $targetEmail);
         $dir = __DIR__ . '/../../storage/files/' . $room;
         if (!is_dir($dir)) {
-            @mkdir($dir, 0755, true);
+            if (!mkdir($dir, 0755, true) && !is_dir($dir)) {
+                Response::error('Impossible de préparer le stockage des fichiers.', 500);
+            }
         }
 
         $origName = basename((string)$file['name']);
@@ -55,8 +62,8 @@ class FilesController {
             Response::error('Impossible d’enregistrer le fichier.', 500);
         }
 
-        $frontendUrl = $this->config['cors']['allowed_origins'][0] ?? '';
-        $downloadUrl = "/api/collaboration/files?room=" . urlencode($room) . "&file=" . urlencode($fileId . '_' . $safeName);
+        $storedName = $fileId . '_' . $safeName;
+        $downloadUrl = "/api/collaboration/files?peer=" . urlencode($targetEmail) . "&file=" . urlencode($storedName);
 
         Response::json([
             'success'     => true,
@@ -73,13 +80,14 @@ class FilesController {
         $user = $this->auth->authenticate();
         $userEmail = $user['email'];
 
-        $room = basename((string)($_GET['room'] ?? ''));
+        $peerEmail = strtolower(trim((string)($_GET['peer'] ?? '')));
         $fileName = basename((string)($_GET['file'] ?? ''));
 
-        if (empty($room) || empty($fileName)) {
+        if (!filter_var($peerEmail, FILTER_VALIDATE_EMAIL) || $peerEmail === strtolower($userEmail) || empty($fileName)) {
             Response::error('Paramètres de téléchargement invalides.', 400);
         }
 
+        $room = $this->getRoomFolder($userEmail, $peerEmail);
         $filePath = __DIR__ . '/../../storage/files/' . $room . '/' . $fileName;
         if (!file_exists($filePath)) {
             Response::error('Fichier introuvable ou expiré.', 404);
@@ -90,6 +98,52 @@ class FilesController {
         header('Content-Length: ' . filesize($filePath));
         readfile($filePath);
         exit();
+    }
+
+    public function list(): void {
+        $user = $this->auth->authenticate();
+        $userEmail = strtolower(trim((string)$user['email']));
+        $peerEmail = strtolower(trim((string)($_GET['peer'] ?? '')));
+
+        if (!filter_var($peerEmail, FILTER_VALIDATE_EMAIL) || $peerEmail === $userEmail) {
+            Response::error('Interlocuteur invalide.', 400);
+        }
+
+        $room = $this->getRoomFolder($userEmail, $peerEmail);
+        $dir = __DIR__ . '/../../storage/files/' . $room;
+        $files = [];
+
+        if (is_dir($dir)) {
+            $entries = scandir($dir);
+            if ($entries === false) {
+                Response::error('Impossible de lire les fichiers partagés.', 500);
+            }
+
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..' || !is_file($dir . '/' . $entry)) {
+                    continue;
+                }
+
+                $filePath = $dir . '/' . $entry;
+                $fileName = preg_replace('/^[a-f0-9]{16}_/', '', $entry) ?: $entry;
+                $downloadUrl = '/api/collaboration/files?peer=' . urlencode($peerEmail) . '&file=' . urlencode($entry);
+                $mime = mime_content_type($filePath);
+
+                $files[] = [
+                    'id' => $entry,
+                    'name' => $fileName,
+                    'path' => $entry,
+                    'size' => filesize($filePath),
+                    'contentType' => $mime ?: 'application/octet-stream',
+                    'createdAt' => date(DATE_ATOM, (int)filemtime($filePath)),
+                    'url' => $downloadUrl,
+                    'downloadUrl' => $downloadUrl,
+                ];
+            }
+        }
+
+        usort($files, static fn(array $a, array $b): int => strcmp($b['createdAt'], $a['createdAt']));
+        Response::json(['files' => $files]);
     }
 
     private function getRoomFolder(string $email1, string $email2): string {

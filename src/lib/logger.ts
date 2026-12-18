@@ -70,10 +70,17 @@ export async function logUserConnection(email: string): Promise<boolean> {
   inFlightRequests.add(cleanEmail);
 
   try {
+    const token = typeof window === 'undefined'
+      ? null
+      : localStorage.getItem('yam_php_token') || sessionStorage.getItem('yam_php_token');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
     const res = await fetch('/api/log-connection', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ email: cleanEmail }),
+      credentials: 'include',
     });
 
     const result = (await res.json().catch(() => ({}))) as {
@@ -91,7 +98,7 @@ export async function logUserConnection(email: string): Promise<boolean> {
       return false;
     }
 
-    // Écriture confirmée avec succès par Supabase (ou déjà dédupliquée dans la fenêtre de 30s)
+    // Écriture confirmée en base PHP/MySQL (ou déjà dédupliquée dans les 30 dernières secondes)
     markSessionConnectionLog(cleanEmail);
     return true;
   } catch (error) {

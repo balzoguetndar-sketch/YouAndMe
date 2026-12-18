@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { createClient } from '@/src/lib/supabase/clients';
 import { subscribeToPresence, subscribeToSignals, sendSignal, sendCallRequestUntilReceived, SignalData } from '@/src/lib/webrtc';
 import { soundManager } from '@/src/lib/sound';
 import { ActiveCallRoom } from '@/src/components/call/ActiveCallRoom';
@@ -34,8 +33,6 @@ export function LiveUsersManager({ adminEmail }: LiveUsersManagerProps) {
     callId: string;
   } | null>(null);
 
-  const supabase = createClient();
-
   useEffect(() => {
     if (adminEmail) {
       return;
@@ -43,12 +40,7 @@ export function LiveUsersManager({ adminEmail }: LiveUsersManagerProps) {
 
     async function fetchUser() {
       let email: string | null = null;
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        email = user?.user_metadata?.email || user?.email || null;
-      } catch {}
-
-      if (!email && typeof window !== 'undefined') {
+      if (typeof window !== 'undefined') {
         const cookieMatch = document.cookie.match(/yam_user_email=([^;]+)/);
         if (cookieMatch) {
           email = decodeURIComponent(cookieMatch[1]);
@@ -63,7 +55,7 @@ export function LiveUsersManager({ adminEmail }: LiveUsersManagerProps) {
     }
 
     void fetchUser();
-  }, [adminEmail, supabase]);
+  }, [adminEmail]);
 
   // Suivi de présence et écoute des signaux d'appel (Connexion stable sans démontage)
   useEffect(() => {
@@ -280,7 +272,7 @@ export function LiveUsersManager({ adminEmail }: LiveUsersManagerProps) {
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Détection instantanée via Supabase Realtime • Cliquez sur <strong>Appeler</strong> pour lancer la communication immédiate
+            Présence actualisée par PHP/MySQL • Cliquez sur <strong>Appeler</strong> pour lancer la communication
           </p>
         </div>
 
@@ -388,7 +380,7 @@ export function LiveUsersManager({ adminEmail }: LiveUsersManagerProps) {
             ? `🟢 ${otherUsersCount} autre(s) utilisateur(s) actif(s) en ce moment.`
             : 'Aucun autre utilisateur actif pour le moment.'}
         </span>
-        <span className="text-slate-600">Canal : yam_presence_room</span>
+        <span className="text-slate-600">Présence PHP/MySQL</span>
       </div>
     </div>
   );

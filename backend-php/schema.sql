@@ -7,7 +7,7 @@ SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- ------------------------------------------------------------------------------
--- 1. Table des Utilisateurs (Remplace auth.users de Supabase)
+-- 1. Table des utilisateurs authentifiés par le backend PHP/MySQL
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `users` (
   `id` CHAR(36) NOT NULL,
@@ -97,8 +97,11 @@ CREATE TABLE IF NOT EXISTS `donations` (
 CREATE TABLE IF NOT EXISTS `banners` (
   `id` CHAR(36) NOT NULL,
   `title` VARCHAR(255) NOT NULL,
-  `image_url` TEXT NOT NULL,
+  `image_url` MEDIUMTEXT NOT NULL,
   `target_url` TEXT NULL,
+  `advertiser_email` VARCHAR(191) NULL,
+  `duration_type` VARCHAR(20) NULL,
+  `duration_value` INT NULL,
   `active` TINYINT(1) NOT NULL DEFAULT 1,
   `payment_status` VARCHAR(50) NOT NULL DEFAULT 'unpaid',
   `amount_due` DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
@@ -107,6 +110,16 @@ CREATE TABLE IF NOT EXISTS `banners` (
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_banners_active` (`active`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -------------------------------------------------------------------------------
+-- 7b. Réglages des salles d'appel
+-- -------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `room_settings` (
+  `setting_key` VARCHAR(64) NOT NULL,
+  `setting_value` VARCHAR(255) NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`setting_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------

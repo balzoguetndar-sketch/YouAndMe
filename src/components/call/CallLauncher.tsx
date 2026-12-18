@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { createClient } from '@/src/lib/supabase/clients';
 import { ActiveCallRoom } from './ActiveCallRoom';
 import { IncomingCallModal } from './IncomingCallModal';
 import { subscribeToPresence, subscribeToSignals, sendSignal, sendCallRequestUntilReceived, setSignalPollingMode, triggerImmediateSignalPoll, SignalData } from '@/src/lib/webrtc';
@@ -36,17 +35,10 @@ export function CallLauncher() {
     callId: string;
   } | null>(null);
 
-  const supabase = createClient();
-
   useEffect(() => {
     async function loadUser() {
       let email: string | null = null;
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        email = user?.user_metadata?.email || user?.email || null;
-      } catch {}
-
-      if (!email && typeof window !== 'undefined') {
+      if (typeof window !== 'undefined') {
         const cookieMatch = document.cookie.match(/yam_user_email=([^;]+)/);
         if (cookieMatch) {
           email = decodeURIComponent(cookieMatch[1]);
@@ -75,7 +67,7 @@ export function CallLauncher() {
         window.removeEventListener('yam:select-call-peer', handleSelectPeer as EventListener);
       }
     };
-  }, [supabase]);
+  }, []);
 
   // Suivi de présence en temps réel et signaux d'appel
   useEffect(() => {

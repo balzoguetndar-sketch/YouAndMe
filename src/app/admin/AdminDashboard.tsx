@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { LiveUsersManager } from '@/src/app/admin/LiveUsersManager';
 import { BannerManager } from '@/src/app/admin/BannerManager';
@@ -30,9 +30,15 @@ export function AdminDashboard({
   initialLogsError,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<TabType>('logs');
+  const [currentTotalLogs, setCurrentTotalLogs] = useState(totalLogs);
+  const [currentUniqueUsers, setCurrentUniqueUsers] = useState(uniqueUsers);
+  const handleLogsChange = useCallback((logs: ConnectionLog[]) => {
+    setCurrentTotalLogs(logs.length);
+    setCurrentUniqueUsers(new Set(logs.map((log) => log.email?.toLowerCase().trim())).size);
+  }, []);
 
   const tabs: { id: TabType; label: string; icon: string; count?: number | string }[] = [
-    { id: 'logs', label: 'Journaux (48h)', icon: '📋', count: totalLogs ?? 'Erreur' },
+    { id: 'logs', label: 'Journaux (48h)', icon: '📋', count: currentTotalLogs ?? 'Erreur' },
     { id: 'users', label: 'En direct & Appels', icon: '👥' },
     { id: 'licenses', label: 'Licences & Tarifs', icon: '🛡️' },
     { id: 'banners', label: 'Bannières Publicitaires', icon: '📢', count: activeBannersCount },
@@ -86,7 +92,7 @@ export function AdminDashboard({
             <p className="text-xs text-slate-400 font-medium">Connexions (48h max)</p>
             <span className="text-lg">⚡</span>
           </div>
-          <p className="text-2xl sm:text-3xl font-black text-indigo-300">{totalLogs ?? '—'}</p>
+          <p className="text-2xl sm:text-3xl font-black text-indigo-300">{currentTotalLogs ?? '—'}</p>
           <div className="text-[10px] text-slate-500 flex items-center gap-1">
             <span>🛡️ Rétention automatique 48h</span>
           </div>
@@ -98,7 +104,7 @@ export function AdminDashboard({
             <p className="text-xs text-slate-400 font-medium">Utilisateurs Uniques</p>
             <span className="text-lg">👥</span>
           </div>
-          <p className="text-2xl sm:text-3xl font-black text-emerald-300">{uniqueUsers ?? '—'}</p>
+          <p className="text-2xl sm:text-3xl font-black text-emerald-300">{currentUniqueUsers ?? '—'}</p>
           <div className="text-[10px] text-emerald-500/80 font-medium">
             <span>Comptes distincts connectés</span>
           </div>
@@ -169,7 +175,11 @@ export function AdminDashboard({
                 <span>📋</span> Gestion de l&apos;Historique & Purge des Logs (48h max)
               </h2>
             )}
-            <LogManager initialLogs={initialLogs} initialError={initialLogsError} />
+            <LogManager
+              initialLogs={initialLogs}
+              initialError={initialLogsError}
+              onLogsChange={handleLogsChange}
+            />
           </section>
         )}
 
